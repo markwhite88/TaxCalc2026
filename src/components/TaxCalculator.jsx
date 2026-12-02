@@ -80,43 +80,43 @@ const STATE_ABBREVIATIONS = {
     'North Carolina': 'NC', 'Texas': 'TX', 'Florida': 'FL'
 };
 
-// Sub-Market Presets for rapid scenario loading
+// Sub-Market Presets (note: purchasePrice is the editable anchor; loan = purchasePrice - downPayment)
 const SUB_MARKET_PRESETS = {
     'SD Coastal (Bay Park / Oside)': {
         state: 'California',
-        values: { mortgageAmount: 1080000, downPayment: 270000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 4800, maintenanceMonthly: 1125 }
+        values: { purchasePrice: 1350000, downPayment: 270000, mortgageAmount: 1080000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 4800, maintenanceMonthly: 1125 }
     },
     'SD Current Lease Benchmark': {
         state: 'California',
-        values: { mortgageAmount: 1080000, downPayment: 270000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 3295, maintenanceMonthly: 1125 }
+        values: { purchasePrice: 1350000, downPayment: 270000, mortgageAmount: 1080000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 3295, maintenanceMonthly: 1125 }
     },
     'Wilmington / Coastal NC': {
         state: 'North Carolina',
-        values: { mortgageAmount: 460000, downPayment: 115000, mortgageRate: 5.75, propertyTax: 4600, homeInsurance: 2600, monthlyRent: 2600, maintenanceMonthly: 480 }
+        values: { purchasePrice: 575000, downPayment: 115000, mortgageAmount: 460000, mortgageRate: 5.75, propertyTax: 4600, homeInsurance: 2600, monthlyRent: 2600, maintenanceMonthly: 480 }
     },
     'Houston (The Woodlands / Heights)': {
         state: 'Texas',
-        values: { mortgageAmount: 480000, downPayment: 120000, mortgageRate: 5.75, propertyTax: 13200, homeInsurance: 3400, monthlyRent: 2800, maintenanceMonthly: 500 }
+        values: { purchasePrice: 600000, downPayment: 120000, mortgageAmount: 480000, mortgageRate: 5.75, propertyTax: 13200, homeInsurance: 3400, monthlyRent: 2800, maintenanceMonthly: 500 }
     },
     'Austin, TX': {
         state: 'Texas',
-        values: { mortgageAmount: 500000, downPayment: 125000, mortgageRate: 5.75, propertyTax: 11250, homeInsurance: 2600, monthlyRent: 2700, maintenanceMonthly: 520 }
+        values: { purchasePrice: 625000, downPayment: 125000, mortgageAmount: 500000, mortgageRate: 5.75, propertyTax: 11250, homeInsurance: 2600, monthlyRent: 2700, maintenanceMonthly: 520 }
     }
 };
 
 const DEFAULT_STATE_INPUTS = {
-    'California': { mortgageAmount: 1080000, downPayment: 270000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 3295, maintenanceMonthly: 1125 },
-    'Texas': { mortgageAmount: 480000, downPayment: 120000, mortgageRate: 5.75, propertyTax: 13200, homeInsurance: 3400, monthlyRent: 2800, maintenanceMonthly: 500 },
-    'Colorado': { mortgageAmount: 600000, downPayment: 150000, mortgageRate: 5.75, propertyTax: 6000, homeInsurance: 1800, monthlyRent: 2400, maintenanceMonthly: 625 },
-    'Ohio': { mortgageAmount: 320000, downPayment: 80000, mortgageRate: 5.75, propertyTax: 6000, localTaxRate: 2.5, homeInsurance: 1200, monthlyRent: 1900, maintenanceMonthly: 350 },
-    'North Carolina': { mortgageAmount: 460000, downPayment: 115000, mortgageRate: 5.75, propertyTax: 4600, homeInsurance: 2600, monthlyRent: 2600, maintenanceMonthly: 480 },
+    'California': { purchasePrice: 1350000, downPayment: 270000, mortgageAmount: 1080000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 3295, maintenanceMonthly: 1125 },
+    'Texas': { purchasePrice: 600000, downPayment: 120000, mortgageAmount: 480000, mortgageRate: 5.75, propertyTax: 13200, homeInsurance: 3400, monthlyRent: 2800, maintenanceMonthly: 500 },
+    'Colorado': { purchasePrice: 750000, downPayment: 150000, mortgageAmount: 600000, mortgageRate: 5.75, propertyTax: 6000, homeInsurance: 1800, monthlyRent: 2400, maintenanceMonthly: 625 },
+    'Ohio': { purchasePrice: 400000, downPayment: 80000, mortgageAmount: 320000, mortgageRate: 5.75, propertyTax: 6000, localTaxRate: 2.5, homeInsurance: 1200, monthlyRent: 1900, maintenanceMonthly: 350 },
+    'North Carolina': { purchasePrice: 575000, downPayment: 115000, mortgageAmount: 460000, mortgageRate: 5.75, propertyTax: 4600, homeInsurance: 2600, monthlyRent: 2600, maintenanceMonthly: 480 },
 };
 
 const DEFAULT_RETIREMENT_INPUTS = {
     portfolioGrowthRate: 7,
     currentAge: 38,
     retirementAge: 50,
-    currentAssets: 100000,
+    currentAssets: 1100000, // Baseline invested assets in Rent mode ($1.1M)
     baseAnnualSavings: 25000,
     fiNumber: 2000000,
     swr: 4,
@@ -129,6 +129,53 @@ const DEFAULT_BREAKEVEN_INPUTS = {
     analysisYears: 30,
     maintenanceRate: 1
 };
+
+// Helper: Resolve purchasePrice, downPayment, and loan amount consistently
+function resolveStatePurchaseAndLoan(stateInput = {}) {
+    const hasExplicitPrice = stateInput.purchasePrice !== undefined && stateInput.purchasePrice !== '';
+    const hasExplicitLoan = stateInput.mortgageAmount !== undefined && stateInput.mortgageAmount !== '';
+    const hasExplicitDown = stateInput.downPayment !== undefined && stateInput.downPayment !== '';
+
+    let purchasePrice = hasExplicitPrice ? Math.max(0, Number(stateInput.purchasePrice) || 0) : 0;
+    let downPayment = hasExplicitDown ? Math.max(0, Number(stateInput.downPayment) || 0) : 0;
+    let mortgageAmount = hasExplicitLoan ? Math.max(0, Number(stateInput.mortgageAmount) || 0) : 0;
+
+    if (!hasExplicitPrice && hasExplicitLoan) {
+        downPayment = hasExplicitDown ? downPayment : mortgageAmount * 0.25;
+        purchasePrice = mortgageAmount + downPayment;
+    } else if (hasExplicitPrice && hasExplicitDown) {
+        mortgageAmount = Math.max(0, purchasePrice - downPayment);
+    } else if (hasExplicitPrice && !hasExplicitDown && !hasExplicitLoan) {
+        downPayment = purchasePrice * 0.20;
+        mortgageAmount = Math.max(0, purchasePrice - downPayment);
+    }
+
+    const ltv = purchasePrice > 0 ? (mortgageAmount / purchasePrice) * 100 : 0;
+    return { purchasePrice, downPayment, mortgageAmount, ltv };
+}
+
+// Helper: Calculate effective investable assets for FI in Buy mode (deducting down payment + buyer closing costs)
+function getEffectiveFIAssetsForMode({ currentAssets, mode, stateInput, closingCostsBuying = 2 }) {
+    const rawAssets = Number(currentAssets) || 0;
+    if (mode !== 'buy') {
+        return {
+            effectiveAssets: rawAssets,
+            downPaymentDeducted: 0,
+            closingCostsDeducted: 0,
+            totalUpfrontCashUsed: 0
+        };
+    }
+    const { purchasePrice, downPayment } = resolveStatePurchaseAndLoan(stateInput);
+    const closingCostsDeducted = purchasePrice * ((Number(closingCostsBuying) || 0) / 100);
+    const totalUpfrontCashUsed = downPayment + closingCostsDeducted;
+    const effectiveAssets = Math.max(0, rawAssets - totalUpfrontCashUsed);
+    return {
+        effectiveAssets,
+        downPaymentDeducted: downPayment,
+        closingCostsDeducted,
+        totalUpfrontCashUsed
+    };
+}
 
 // Helper: Calculate dynamic 2027 SALT cap with high-income phase-down
 const getEffectiveSaltCap = (agi) => {
@@ -651,11 +698,22 @@ const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, hand
 };
 
 // --- Retirement & Financial Independence Analysis Component ---
-const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, handleRetirementInputChange, preTaxAnnualSavings, globalMode, onSetGlobalMode }) => {
+const RetirementAnalysis = ({
+    resultsByState,
+    selectedStates,
+    stateInputs,
+    closingCostsBuying,
+    retirementInputs,
+    handleRetirementInputChange,
+    preTaxAnnualSavings,
+    globalMode,
+    onSetGlobalMode
+}) => {
     const { portfolioGrowthRate, currentAge, retirementAge, currentAssets, baseAnnualSavings, fiNumber, swr } = retirementInputs;
     const { setPortfolioGrowthRate, setCurrentAge, setRetirementAge, setCurrentAssets, setBaseAnnualSavings, setFiNumber, setSwr } = handleRetirementInputChange;
 
     const [baseState, setBaseState] = useState(selectedStates[0] || '');
+    const [deductDownPaymentInBuy, setDeductDownPaymentInBuy] = useState(true);
     const [includePreTaxInFI, setIncludePreTaxInFI] = useState(true);
     const [useExactCashFlowSavings, setUseExactCashFlowSavings] = useState(false);
 
@@ -668,6 +726,23 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
     }, [selectedStates, baseState]);
 
     const yearsToProject = useMemo(() => Math.max(0, Number(retirementAge) - Number(currentAge)), [retirementAge, currentAge]);
+
+    const getEffectiveAssetsForStateAndMode = useCallback((state, mode) => {
+        if (mode === 'buy' && deductDownPaymentInBuy) {
+            return getEffectiveFIAssetsForMode({
+                currentAssets,
+                mode: 'buy',
+                stateInput: stateInputs[state] || {},
+                closingCostsBuying
+            });
+        }
+        return getEffectiveFIAssetsForMode({
+            currentAssets,
+            mode: 'rent',
+            stateInput: stateInputs[state] || {},
+            closingCostsBuying
+        });
+    }, [currentAssets, deductDownPaymentInBuy, stateInputs, closingCostsBuying]);
 
     const getStateAnnualNetSavingsForMode = useCallback((state, mode) => {
         if (!resultsByState[state]) return 0;
@@ -728,27 +803,31 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                 ? stateAnnualNetSavings + preTaxContribution
                 : Number(baseAnnualSavings) + preTaxContribution + cashDelta;
 
+            const activeAssetInfo = getEffectiveAssetsForStateAndMode(state, housingScenarioMode);
+
             const years = solveYearsToFI({
-                currentAssets,
+                currentAssets: activeAssetInfo.effectiveAssets,
                 annualContribution: totalAnnualContribution,
                 rate,
                 targetAssets
             });
 
-            // Also compute paired Buy vs. Rent FI years for direct side-by-side comparison
+            // Paired Buy vs. Rent FI years using each mode's actual starting assets (deducting down payment + closing costs in Buy)
+            const buyAssetInfo = getEffectiveAssetsForStateAndMode(state, 'buy');
             const buyAnnualSavings = getStateAnnualNetSavingsForMode(state, 'buy');
             const baseBuyAnnualSavings = getStateAnnualNetSavingsForMode(baseState, 'buy');
             const buyContrib = useExactCashFlowSavings
                 ? buyAnnualSavings + preTaxContribution
                 : Number(baseAnnualSavings) + preTaxContribution + (buyAnnualSavings - baseBuyAnnualSavings);
-            const buyYears = solveYearsToFI({ currentAssets, annualContribution: buyContrib, rate, targetAssets });
+            const buyYears = solveYearsToFI({ currentAssets: buyAssetInfo.effectiveAssets, annualContribution: buyContrib, rate, targetAssets });
 
+            const rentAssetInfo = getEffectiveAssetsForStateAndMode(state, 'rent');
             const rentAnnualSavings = getStateAnnualNetSavingsForMode(state, 'rent');
             const baseRentAnnualSavings = getStateAnnualNetSavingsForMode(baseState, 'rent');
             const rentContrib = useExactCashFlowSavings
                 ? rentAnnualSavings + preTaxContribution
                 : Number(baseAnnualSavings) + preTaxContribution + (rentAnnualSavings - baseRentAnnualSavings);
-            const rentYears = solveYearsToFI({ currentAssets, annualContribution: rentContrib, rate, targetAssets });
+            const rentYears = solveYearsToFI({ currentAssets: rentAssetInfo.effectiveAssets, annualContribution: rentContrib, rate, targetAssets });
 
             const rentMinusBuyYears = (isFinite(buyYears) && isFinite(rentYears)) ? (rentYears - buyYears) : null;
 
@@ -757,6 +836,10 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
             }
             rawRows.push({
                 state,
+                startingAssetsUsed: activeAssetInfo.effectiveAssets,
+                upfrontCashUsed: activeAssetInfo.totalUpfrontCashUsed,
+                downPaymentDeducted: activeAssetInfo.downPaymentDeducted,
+                closingCostsDeducted: activeAssetInfo.closingCostsDeducted,
                 years,
                 buyYears,
                 rentYears,
@@ -777,9 +860,9 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
 
         maxYears = Math.min(maxYears + 2, 50);
 
-        const chartData = tableData.map(({ state, totalAnnualContribution }) => {
-            let series = [{ age: Number(currentAge), value: Number(currentAssets) }];
-            let assets = Number(currentAssets);
+        const chartData = tableData.map(({ state, startingAssetsUsed, totalAnnualContribution }) => {
+            let series = [{ age: Number(currentAge), value: startingAssetsUsed }];
+            let assets = startingAssetsUsed;
             for (let i = 1; i <= maxYears; i++) {
                 assets = assets * (1 + rate) + totalAnnualContribution;
                 series.push({ age: Number(currentAge) + i, value: assets });
@@ -789,7 +872,7 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
         });
 
         return { table: tableData, chart: chartData, maxYears };
-    }, [resultsByState, selectedStates, currentAssets, fiNumber, portfolioGrowthRate, baseAnnualSavings, baseState, currentAge, getStateAnnualNetSavings, getStateAnnualNetSavingsForMode, includePreTaxInFI, preTaxAnnualSavings, useExactCashFlowSavings]);
+    }, [resultsByState, selectedStates, currentAssets, fiNumber, portfolioGrowthRate, baseAnnualSavings, baseState, currentAge, getStateAnnualNetSavings, getStateAnnualNetSavingsForMode, getEffectiveAssetsForStateAndMode, housingScenarioMode, includePreTaxInFI, preTaxAnnualSavings, useExactCashFlowSavings]);
 
     if (selectedStates.length < 1) {
         return (
@@ -801,6 +884,7 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
     }
 
     const annualRetirementIncome = Number(fiNumber) * (swr / 100);
+    const activeBenchAssetInfo = getEffectiveAssetsForStateAndMode(baseState, housingScenarioMode);
 
     return (
         <div className="space-y-8">
@@ -835,6 +919,16 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                     <label className="flex items-center space-x-2 cursor-pointer text-sm text-indigo-900 font-medium">
                         <input
                             type="checkbox"
+                            checked={deductDownPaymentInBuy}
+                            onChange={(e) => setDeductDownPaymentInBuy(e.target.checked)}
+                            className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>Deduct Down Pmt + Closing in Buy FI</span>
+                    </label>
+
+                    <label className="flex items-center space-x-2 cursor-pointer text-sm text-indigo-900 font-medium">
+                        <input
+                            type="checkbox"
                             checked={useExactCashFlowSavings}
                             onChange={(e) => setUseExactCashFlowSavings(e.target.checked)}
                             className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
@@ -860,7 +954,7 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                     Financial Independence Backsolver ({housingScenarioMode === 'buy' ? 'Buy Scenario' : 'Rent Scenario'})
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
-                    <InputField label="Current Invested Assets" value={currentAssets} onChange={setCurrentAssets} />
+                    <InputField label="Current Invested Assets (Baseline)" value={currentAssets} onChange={setCurrentAssets} />
                     <InputField
                         label={useExactCashFlowSavings ? `Cash Flow Tab (${STATE_ABBREVIATIONS[baseState] || baseState})` : `Base After-Tax Savings (${STATE_ABBREVIATIONS[baseState] || baseState})`}
                         value={useExactCashFlowSavings ? Math.round(getStateAnnualNetSavings(baseState)) : baseAnnualSavings}
@@ -872,12 +966,22 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                     <InputField label="Safe Withdrawal Rate" value={swr} onChange={setSwr} isRate={true} />
                 </div>
 
+                {housingScenarioMode === 'buy' && deductDownPaymentInBuy && (
+                    <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950">
+                        <b>Starting FI Assets Applied ({STATE_ABBREVIATIONS[baseState] || baseState} Buy):</b>{' '}
+                        <b>{formatCurrency(activeBenchAssetInfo.effectiveAssets)}</b>{' '}
+                        ({formatCurrency(Number(currentAssets) || 0)} starting assets −{' '}
+                        {formatCurrency(activeBenchAssetInfo.downPaymentDeducted)} down payment −{' '}
+                        {formatCurrency(activeBenchAssetInfo.closingCostsDeducted)} closing costs at {closingCostsBuying}%).
+                    </div>
+                )}
+
                 <div className="overflow-x-auto mt-6">
                     <table className="min-w-full divide-y divide-gray-200">
                         <thead className="bg-gray-50">
                             <tr>
                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">State</th>
-                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Annual Cash Delta vs. {STATE_ABBREVIATIONS[baseState] || baseState}</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Starting FI Assets Used</th>
                                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Total Annual FI Savings</th>
                                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Years to FI ({housingScenarioMode === 'rent' ? 'Rent' : 'Buy'})</th>
                                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Work Time vs. {STATE_ABBREVIATIONS[baseState] || baseState}</th>
@@ -896,8 +1000,11 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                                         <td className="px-4 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">
                                             {res.state} {isBase && <span className="ml-1 text-xs text-indigo-600 font-normal">(Base)</span>}
                                         </td>
-                                        <td className={`px-4 py-4 whitespace-nowrap text-sm text-right font-mono ${res.cashDelta > 0 ? 'text-green-600' : res.cashDelta < 0 ? 'text-red-600' : 'text-gray-500'}`}>
-                                            {isBase ? '$0' : `${res.cashDelta > 0 ? '+' : ''}${formatCurrency(res.cashDelta)}`}
+                                        <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">
+                                            {formatCurrency(res.startingAssetsUsed)}
+                                            {housingScenarioMode === 'buy' && deductDownPaymentInBuy && res.upfrontCashUsed > 0 && (
+                                                <span className="block text-[11px] text-amber-800">(-{formatCurrency(res.upfrontCashUsed)} cash)</span>
+                                            )}
                                         </td>
                                         <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(res.totalAnnualContribution)}</td>
                                         <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono font-bold">
@@ -933,7 +1040,7 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                         </tbody>
                     </table>
                     <p className="mt-3 text-xs text-gray-500">
-                        <b>Buy vs. Rent FI Delta</b> compares FI years using each state's own Buy vs. Rent inputs simultaneously (negative means Rent reaches FI sooner; positive means Buy reaches FI sooner).
+                        <b>Starting FI Assets Used</b> deducts each state's down payment plus buyer closing costs when in Buy mode (with deduction enabled). <b>Buy vs. Rent FI Delta</b> compares each state's Buy FI years (after down payment/closing costs) against its Rent FI years (keeping full starting assets).
                     </p>
                 </div>
 
@@ -1041,15 +1148,9 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
 
     const derivedPricing = useMemo(() => {
         const currentStateInputs = stateInputs[activeState] || {};
-        const mortgageAmount = Number(currentStateInputs.mortgageAmount) || 0;
-        const explicitDownPayment = currentStateInputs.downPayment !== undefined && currentStateInputs.downPayment !== ''
-            ? Number(currentStateInputs.downPayment)
-            : null;
-        const downPayment = explicitDownPayment !== null ? explicitDownPayment : mortgageAmount * 0.25;
-        const purchasePrice = mortgageAmount + downPayment;
+        const { purchasePrice, downPayment, mortgageAmount, ltv } = resolveStatePurchaseAndLoan(currentStateInputs);
         const propertyTax = Number(currentStateInputs.propertyTax) || 0;
         const effectiveTaxRate = purchasePrice > 0 ? (propertyTax / purchasePrice) * 100 : 0;
-        const ltv = purchasePrice > 0 ? (mortgageAmount / purchasePrice) * 100 : 80;
 
         return { mortgageAmount, downPayment, purchasePrice, propertyTax, effectiveTaxRate, ltv };
     }, [activeState, stateInputs]);
@@ -1175,6 +1276,10 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                                 <span className="text-sm font-semibold">{formatCurrency(derivedPricing.downPayment)}</span>
                             </div>
                             <div className="flex justify-between items-center border-b pb-2">
+                                <span className="text-sm font-medium text-gray-600">Loan Amount:</span>
+                                <span className="text-sm font-semibold">{formatCurrency(derivedPricing.mortgageAmount)}</span>
+                            </div>
+                            <div className="flex justify-between items-center border-b pb-2">
                                 <span className="text-sm font-medium text-gray-600">Annual Property Tax ({derivedPricing.effectiveTaxRate.toFixed(2)}%):</span>
                                 <span className="text-sm font-semibold">{formatCurrency(derivedPricing.propertyTax)}/yr</span>
                             </div>
@@ -1298,12 +1403,12 @@ export default function TaxCalculator() {
     const initialSaved = useMemo(() => getInitialAutosave(), []);
 
     const [activeView, setActiveView] = useState('comparison');
-    const [globalMode, setGlobalMode] = useState(initialSaved?.globalMode ?? 'buy'); // 'buy' | 'rent' (non-destructive)
+    const [globalMode, setGlobalMode] = useState(initialSaved?.globalMode ?? 'buy');
     const [showRentScenario, setShowRentScenario] = useState(initialSaved?.showRentScenario ?? true);
     const [dualEarnerFica, setDualEarnerFica] = useState(initialSaved?.dualEarnerFica ?? true);
 
     // Core Income & Deductions
-    const [income, setIncome] = useState(initialSaved?.income ?? 250000);
+    const [income, setIncome] = useState(initialSaved?.income ?? 350000);
     const [incomeStressHaircut, setIncomeStressHaircut] = useState(initialSaved?.incomeStressHaircut ?? 0);
     const [stGains, setStGains] = useState(initialSaved?.stGains ?? 5000);
     const [ltGains, setLtGains] = useState(initialSaved?.ltGains ?? 10000);
@@ -1401,7 +1506,7 @@ export default function TaxCalculator() {
     const handleLoadScenario = useCallback((name) => {
         const scenario = savedScenarios[name];
         if (scenario) {
-            setIncome(scenario.income ?? 250000);
+            setIncome(scenario.income ?? 350000);
             setIncomeStressHaircut(scenario.incomeStressHaircut ?? 0);
             setArmResetYear(scenario.armResetYear ?? 6);
             setArmResetDelta(scenario.armResetDelta ?? 0);
@@ -1474,7 +1579,7 @@ export default function TaxCalculator() {
                 }
                 if (parsed.currentState) {
                     const cs = parsed.currentState;
-                    setIncome(cs.income ?? 250000);
+                    setIncome(cs.income ?? 350000);
                     setIncomeStressHaircut(cs.incomeStressHaircut ?? 0);
                     setArmResetYear(cs.armResetYear ?? 6);
                     setArmResetDelta(cs.armResetDelta ?? 0);
@@ -1513,8 +1618,35 @@ export default function TaxCalculator() {
         }));
     }, []);
 
+    // Dynamic on-the-fly linkage:
+    // - Changing Purchase Price or Down Payment recalculates Mortgage Amount (Loan = Purchase Price - Down Payment)
+    // - Changing Mortgage Amount directly recalculates Purchase Price (Purchase Price = Mortgage Amount + Down Payment)
     const handleStateInputChange = useCallback((state, field, value) => {
-        setStateInputs(prev => ({ ...prev, [state]: { ...(prev[state] || {}), [field]: value } }));
+        setStateInputs(prev => {
+            const current = prev[state] || {};
+            const next = { ...current, [field]: value };
+            const numVal = Number(value) || 0;
+
+            if (field === 'purchasePrice') {
+                const dp = current.downPayment !== undefined && current.downPayment !== ''
+                    ? (Number(current.downPayment) || 0)
+                    : Math.round(numVal * 0.20);
+                if (current.downPayment === undefined || current.downPayment === '') {
+                    next.downPayment = dp;
+                }
+                next.mortgageAmount = Math.max(0, numVal - dp);
+            } else if (field === 'downPayment') {
+                const { purchasePrice } = resolveStatePurchaseAndLoan({ ...current, downPayment: numVal });
+                next.mortgageAmount = Math.max(0, purchasePrice - numVal);
+            } else if (field === 'mortgageAmount') {
+                const dp = current.downPayment !== undefined && current.downPayment !== ''
+                    ? (Number(current.downPayment) || 0)
+                    : Math.round(numVal * 0.25);
+                next.purchasePrice = Math.max(0, numVal + dp);
+            }
+
+            return { ...prev, [state]: next };
+        });
     }, []);
 
     const handleCashFlowInputChange = useCallback((state, field, value) => {
@@ -1548,7 +1680,7 @@ export default function TaxCalculator() {
             if (!stateInputs[state]) {
                 setStateInputs(prev => ({
                     ...prev,
-                    [state]: { mortgageAmount: 500000, downPayment: 125000, mortgageRate: 5.75, propertyTax: 7000, homeInsurance: 1400, localTaxRate: 0, monthlyRent: 2400, maintenanceMonthly: 520 }
+                    [state]: { purchasePrice: 625000, downPayment: 125000, mortgageAmount: 500000, mortgageRate: 5.75, propertyTax: 7000, homeInsurance: 1400, localTaxRate: 0, monthlyRent: 2400, maintenanceMonthly: 520 }
                 }));
             }
             return newSelectedStates;
@@ -1587,7 +1719,7 @@ export default function TaxCalculator() {
         selectedStates.forEach(state => {
             const currentStateInputs = stateInputs[state] || {};
             const currentCashFlowInputs = cashFlowInputs[state] || {};
-            const mortgageAmountVal = Number(currentStateInputs.mortgageAmount) || 0;
+            const { mortgageAmount: mortgageAmountVal } = resolveStatePurchaseAndLoan(currentStateInputs);
             const mortgageRateVal = Number(currentStateInputs.mortgageRate) || 0;
             const propertyTaxVal = Number(currentStateInputs.propertyTax) || 0;
             const homeInsuranceVal = Number(currentStateInputs.homeInsurance) || 0;
@@ -1739,12 +1871,11 @@ export default function TaxCalculator() {
         return newResults;
     }, [effectiveGrossIncome, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized, dualEarnerFica, selectedStates, stateInputs, cashFlowInputs]);
 
-    // 10-year deduction phaseout schedule aligned with CA $1M debt cap, CA HSA add-back, and 5/5 ARM reset
     const perStateInterestSchedules = useMemo(() => {
         const schedules = {};
         selectedStates.forEach(state => {
             const currentStateInputs = stateInputs[state] || {};
-            const mortgageAmountVal = Number(currentStateInputs.mortgageAmount) || 0;
+            const { mortgageAmount: mortgageAmountVal } = resolveStatePurchaseAndLoan(currentStateInputs);
             const mortgageRateVal = Number(currentStateInputs.mortgageRate) || 0;
             const propertyTaxVal = Number(currentStateInputs.propertyTax) || 0;
             const agi = resultsByState[state]?.agi || 0;
@@ -1883,7 +2014,7 @@ export default function TaxCalculator() {
                 <header className="mb-6 text-center">
                     <h1 className="text-3xl sm:text-4xl font-bold text-gray-800">2027 Tax & Financial Independence Comparator</h1>
                     <p className="text-sm text-gray-500 mt-1">Married Filing Jointly • IRS Rev. Proc. 2026-35, 2027 State Brackets &amp; Resilience Stress-Testing</p>
-                    <div className="mt-4 inline-flex items-center gap-3 bg-white px-4 py-2 rounded-full shadow-sm border border-gray-200">
+                    <div className="mt-4 inline-flex flex-wrap justify-center items-center gap-3 bg-white px-4 py-2 rounded-2xl sm:rounded-full shadow-sm border border-gray-200">
                         <span className="text-xs font-bold uppercase tracking-wider text-gray-600">Global Active Mode:</span>
                         <div className="inline-flex rounded-md shadow-sm">
                             <button
@@ -2011,6 +2142,32 @@ export default function TaxCalculator() {
 
                     {/* Main Section */}
                     <div className="lg:col-span-8 xl:col-span-9 space-y-8">
+                        {/* Persistent Mode Bar directly above the Tab Bar */}
+                        <div className="bg-white px-4 py-2.5 rounded-xl shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2">
+                                <span className="text-xs font-bold uppercase tracking-wider text-gray-600">Active View Mode:</span>
+                                <div className="inline-flex rounded-md shadow-sm">
+                                    <button
+                                        onClick={() => setGlobalMode('buy')}
+                                        className={`px-3 py-1 text-xs font-semibold rounded-l-md border transition ${globalMode === 'buy' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'}`}
+                                    >
+                                        Buy Scenario
+                                    </button>
+                                    <button
+                                        onClick={() => setGlobalMode('rent')}
+                                        className={`px-3 py-1 text-xs font-semibold rounded-r-md border transition ${globalMode === 'rent' ? 'bg-blue-600 text-white border-blue-600' : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'}`}
+                                    >
+                                        Rent Scenario (Keeps Buy Inputs)
+                                    </button>
+                                </div>
+                            </div>
+                            <span className="text-xs text-gray-500">
+                                {globalMode === 'buy'
+                                    ? 'Editing Purchase Price or Down Payment dynamically updates Loan Amount & PITI.'
+                                    : 'Rent mode active — Buy mortgage, tax & down payment fields remain intact.'}
+                            </span>
+                        </div>
+
                         <div className="border-b border-gray-200">
                             <nav className="-mb-px flex space-x-2 sm:space-x-6">
                                 <TabButton label="State Comparison" isActive={activeView === 'comparison'} onClick={() => setActiveView('comparison')} />
@@ -2115,7 +2272,7 @@ export default function TaxCalculator() {
                                     <div className="flex overflow-x-auto space-x-4 pb-4 -mx-4 sm:-mx-6 px-4 sm:px-6">
                                         {selectedStates.map(state => {
                                             const isExpanded = expandedSchedules[state] || false;
-                                            const mortgageAmt = Number(stateInputs[state]?.mortgageAmount) || 0;
+                                            const { purchasePrice, downPayment, mortgageAmount: mortgageAmt } = resolveStatePurchaseAndLoan(stateInputs[state] || {});
                                             const baseRate = Number(stateInputs[state]?.mortgageRate) || 0;
                                             const displaySchedule = getInterestSchedule({
                                                 amount: mortgageAmt,
@@ -2132,12 +2289,16 @@ export default function TaxCalculator() {
                                                     <h4 className="text-lg font-semibold text-indigo-700 mb-4 text-center">{state}</h4>
                                                     <div className="space-y-3">
                                                         <div>
-                                                            <label className="block text-xs font-medium text-gray-600 mb-1">Mortgage Amount (Buy)</label>
-                                                            <div className="relative"><span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-500 text-sm">$</span><input type="number" value={stateInputs[state]?.mortgageAmount ?? ''} onChange={(e) => handleStateInputChange(state, 'mortgageAmount', e.target.value)} className="w-full pl-5 pr-2 py-1 text-sm bg-white border border-gray-300 rounded-md shadow-sm" /></div>
+                                                            <label className="block text-xs font-medium text-gray-600 mb-1">Home Purchase Price (Buy)</label>
+                                                            <div className="relative"><span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-500 text-sm">$</span><input type="number" value={purchasePrice} onChange={(e) => handleStateInputChange(state, 'purchasePrice', e.target.value)} className="w-full pl-5 pr-2 py-1 text-sm bg-white border border-gray-300 rounded-md shadow-sm" /></div>
                                                         </div>
                                                         <div>
-                                                            <label className="block text-xs font-medium text-gray-600 mb-1">Down Payment (Buy / Break-Even)</label>
-                                                            <div className="relative"><span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-500 text-sm">$</span><input type="number" value={stateInputs[state]?.downPayment ?? ''} onChange={(e) => handleStateInputChange(state, 'downPayment', e.target.value)} placeholder={Math.round(mortgageAmt * 0.25)} className="w-full pl-5 pr-2 py-1 text-sm bg-white border border-gray-300 rounded-md shadow-sm" /></div>
+                                                            <label className="block text-xs font-medium text-gray-600 mb-1">Down Payment (Updates Loan &amp; PITI)</label>
+                                                            <div className="relative"><span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-500 text-sm">$</span><input type="number" value={downPayment} onChange={(e) => handleStateInputChange(state, 'downPayment', e.target.value)} className="w-full pl-5 pr-2 py-1 text-sm bg-white border border-indigo-300 rounded-md shadow-sm" /></div>
+                                                        </div>
+                                                        <div>
+                                                            <label className="block text-xs font-medium text-gray-600 mb-1">Mortgage Loan Amount (Auto-Synced)</label>
+                                                            <div className="relative"><span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-500 text-sm">$</span><input type="number" value={mortgageAmt} onChange={(e) => handleStateInputChange(state, 'mortgageAmount', e.target.value)} className="w-full pl-5 pr-2 py-1 text-sm bg-white border border-gray-300 rounded-md shadow-sm" /></div>
                                                         </div>
                                                         <div>
                                                             <label className="block text-xs font-medium text-gray-600 mb-1">Mortgage Interest Rate (Buy)</label>
@@ -2173,7 +2334,7 @@ export default function TaxCalculator() {
                                                         <p className="text-sm font-medium text-gray-600">Est. Monthly Housing Cost (Buy PITI)</p>
                                                         <p className="text-xl sm:text-2xl font-bold text-gray-800">
                                                             {formatCurrency(calculateMonthlyHousingCost(
-                                                                stateInputs[state]?.mortgageAmount,
+                                                                mortgageAmt,
                                                                 stateInputs[state]?.mortgageRate,
                                                                 stateInputs[state]?.propertyTax,
                                                                 stateInputs[state]?.homeInsurance
@@ -2301,6 +2462,8 @@ export default function TaxCalculator() {
                             <RetirementAnalysis
                                 resultsByState={resultsByState}
                                 selectedStates={selectedStates}
+                                stateInputs={stateInputs}
+                                closingCostsBuying={breakEvenInputs.closingCostsBuying}
                                 retirementInputs={retirementInputs}
                                 handleRetirementInputChange={handleRetirementInputChange}
                                 preTaxAnnualSavings={preTaxAnnualSavings}
