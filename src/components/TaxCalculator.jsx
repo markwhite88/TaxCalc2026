@@ -1,57 +1,106 @@
-﻿import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, LabelList, LineChart, Line, Legend } from 'recharts';
 
-// --- Tax Calculation Logic (unchanged except standard deduction) ---
+// --- 2027 Tax Constants & Brackets (IRS Rev. Proc. 2026-35 & State 2027 Laws) ---
 const FEDERAL_BRACKETS_MFJ = [
-    { rate: 0.10, min: 0, max: 23850 }, { rate: 0.12, min: 23851, max: 96950 },
-    { rate: 0.22, min: 96951, max: 206700 }, { rate: 0.24, min: 206701, max: 394600 },
-    { rate: 0.32, min: 394601, max: 501050 }, { rate: 0.35, min: 501051, max: 751600 },
-    { rate: 0.37, min: 751601, max: Infinity },
+    { rate: 0.10, min: 0, max: 25600 },
+    { rate: 0.12, min: 25601, max: 104050 },
+    { rate: 0.22, min: 104051, max: 218250 },
+    { rate: 0.24, min: 218251, max: 416650 },
+    { rate: 0.32, min: 416651, max: 529100 },
+    { rate: 0.35, min: 529101, max: 793650 },
+    { rate: 0.37, min: 793651, max: Infinity },
 ];
+
 const LTCG_BRACKETS_MFJ = [
-    { rate: 0.00, max: 96950 }, { rate: 0.15, max: 583750 }, { rate: 0.20, max: Infinity },
+    { rate: 0.00, max: 102100 },
+    { rate: 0.15, max: 633600 },
+    { rate: 0.20, max: Infinity },
 ];
-const FEDERAL_STANDARD_DEDUCTION_MFJ = 31500; // Updated for 2026 per user
-const SALT_CAP = 40000;
+
+const FEDERAL_STANDARD_DEDUCTION_MFJ = 33200; // 2027 IRS Rev. Proc. 2026-35
+const SALT_CAP_BASE = 40800; // 2027 SALT cap ($40,800, phases down above $510,000 MAGI to $10,000 floor)
+const SALT_PHASEOUT_START_MFJ = 510000;
+const SALT_CAP_FLOOR = 10000;
+
+const SS_WAGE_BASE_2027 = 192300; // 2027 SSA Wage Base
 const FEDERAL_MORTGAGE_DEBT_LIMIT = 750000;
 const CA_MORTGAGE_DEBT_LIMIT = 1000000;
-const CA_SDI_RATE = 0.013;
+const CA_SDI_RATE = 0.014; // 2027 CA EDD SDI rate (1.4%, uncapped)
 const NIIT_RATE = 0.038;
 const NIIT_THRESHOLD_MFJ = 250000;
-const HOME_CAPITAL_GAINS_EXCLUSION_MFJ = 500000; // Capital gains exclusion for married couples
+const HOME_CAPITAL_GAINS_EXCLUSION_MFJ = 500000;
 
 const STATE_STANDARD_DEDUCTIONS_MFJ = {
-    'California': 10404, 'North Carolina': 25500,
-    // If other states have standard deductions, add them here as needed.
+    'California': 11800, // 2027 CA MFJ standard deduction
+    'North Carolina': 25500, // Fixed under NC law
+    'Colorado': FEDERAL_STANDARD_DEDUCTION_MFJ, // CO starts with Federal Taxable Income
 };
+
 const STATES_WITH_LOCAL_TAX = ['Ohio'];
+
 const STATE_TAX_DATA = {
+    // 2027 CA FTB Schedule Y (indexed ~3.4% over 2026) + 1% Mental Health Services Tax above $1,000,000
     'California': [
-        { rate: 0.01, min: 0, max: 22108 }, { rate: 0.02, min: 22109, max: 52420 },
-        { rate: 0.04, min: 52421, max: 82734 }, { rate: 0.06, min: 82735, max: 114902 },
-        { rate: 0.08, min: 114903, max: 145194 }, { rate: 0.093, min: 145195, max: 742568 },
-        { rate: 0.103, min: 742569, max: 891080 }, { rate: 0.113, min: 891081, max: 1485132 },
-        { rate: 0.123, min: 1485133, max: Infinity }
+        { rate: 0.01, min: 0, max: 22912 },
+        { rate: 0.02, min: 22913, max: 54314 },
+        { rate: 0.04, min: 54315, max: 85722 },
+        { rate: 0.06, min: 85723, max: 118996 },
+        { rate: 0.08, min: 118997, max: 150394 },
+        { rate: 0.093, min: 150395, max: 768218 },
+        { rate: 0.103, min: 768219, max: 921854 },
+        { rate: 0.113, min: 921855, max: 1000000 },
+        { rate: 0.123, min: 1000001, max: 1536426 }, // 11.3% + 1.0% MHST
+        { rate: 0.133, min: 1536427, max: Infinity }, // 12.3% + 1.0% MHST
     ],
-    'Colorado': [{ rate: 0.044, min: 0, max: Infinity }],
-    'Ohio': [{ rate: 0.00, min: 0, max: 26050 }, { rate: 0.0275, min: 26051, max: 100000 }, { rate: 0.035, min: 100001, max: Infinity }],
-    'North Carolina': [{ rate: 0.0425, min: 0, max: Infinity }],
-    'Texas': [], 'Florida': [],
+    // 2027 Colorado Amendment 87 Graduated Income Tax Brackets (effective Jan 1, 2027)
+    'Colorado': [
+        { rate: 0.037, min: 0, max: 25000 },
+        { rate: 0.042, min: 25001, max: 100000 },
+        { rate: 0.044, min: 100001, max: 500000 },
+        { rate: 0.074, min: 500001, max: 750000 },
+        { rate: 0.079, min: 750001, max: 1000000 },
+        { rate: 0.084, min: 1000001, max: Infinity },
+    ],
+    // 2027 Ohio Flat Tax Structure (0% up to $26,050; 2.75% flat above $26,050)
+    'Ohio': [
+        { rate: 0.00, min: 0, max: 26050 },
+        { rate: 0.0275, min: 26051, max: Infinity },
+    ],
+    // 2027 North Carolina Rate Reduction (down from 3.99% to 3.49%)
+    'North Carolina': [
+        { rate: 0.0349, min: 0, max: Infinity },
+    ],
+    'Texas': [],
+    'Florida': [],
 };
+
 const STATE_ABBREVIATIONS = {
     'California': 'CA', 'Colorado': 'CO', 'Ohio': 'OH',
     'North Carolina': 'NC', 'Texas': 'TX', 'Florida': 'FL'
 };
+
+// Helper: Calculate dynamic 2027 SALT cap with high-income phase-down
+const getEffectiveSaltCap = (agi) => {
+    if (agi <= SALT_PHASEOUT_START_MFJ) return SALT_CAP_BASE;
+    const reduction = (agi - SALT_PHASEOUT_START_MFJ) * 0.30;
+    return Math.max(SALT_CAP_FLOOR, SALT_CAP_BASE - reduction);
+};
+
 const calculateTax = (income, brackets) => {
     let tax = 0;
     let remainingIncome = income;
     for (const bracket of brackets) {
         if (remainingIncome <= 0) break;
         const taxableInBracket = Math.min(remainingIncome, bracket.max - (bracket.min > 0 ? bracket.min - 1 : 0));
-        if (taxableInBracket > 0) { tax += taxableInBracket * bracket.rate; remainingIncome -= taxableInBracket; }
+        if (taxableInBracket > 0) {
+            tax += taxableInBracket * bracket.rate;
+            remainingIncome -= taxableInBracket;
+        }
     }
     return tax;
 };
+
 const calculateMonthlyHousingCost = (amount, rate, propTax, insurance) => {
     if (!amount || !rate) return 0;
     const monthlyRate = rate / 100 / 12;
@@ -61,7 +110,7 @@ const calculateMonthlyHousingCost = (amount, rate, propTax, insurance) => {
     const monthlyInsurance = (insurance || 0) / 12;
     return principalAndInterest + monthlyPropTax + monthlyInsurance;
 };
-// CORRECTED: getInterestSchedule for table display (full mortgage amount, not capped)
+
 function getInterestSchedule({ amount, annualRate, years = 10 }) {
     if (!amount || !annualRate) return [];
     const n = 30 * 12;
@@ -78,15 +127,15 @@ function getInterestSchedule({ amount, annualRate, years = 10 }) {
     }
     return yearInterest.map((interest, idx) => ({ year: idx + 1, interest }));
 }
+
 const formatCurrency = (value, digits = 0) => {
     if (typeof value !== 'number' || isNaN(value)) return '$0';
     return value.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: digits });
 };
+
 function calcMonthlyTakeHomeDelta({
-    origDeduction,
     newDeduction,
     agi,
-    federalTaxableIncome,
     totalIncome,
     shortTermGains,
     longTermGains,
@@ -97,14 +146,11 @@ function calcMonthlyTakeHomeDelta({
     stateTax,
     sdiTax,
     localTax,
-    niit,
-    totalFederalTax,
 }) {
     const newFedTaxableIncome = Math.max(0, agi - newDeduction);
-    const ordinaryIncome = newFedTaxableIncome - longTermGains;
+    const ordinaryIncome = Math.max(0, newFedTaxableIncome - longTermGains);
     const newOrdinaryTax = calculateTax(ordinaryIncome, FEDERAL_BRACKETS_MFJ);
 
-    // LTCG tax
     let remainingLTCG = longTermGains;
     const zeroRateMax = LTCG_BRACKETS_MFJ[0].max;
     const fifteenRateMax = LTCG_BRACKETS_MFJ[1].max;
@@ -117,21 +163,18 @@ function calcMonthlyTakeHomeDelta({
         newCapitalGainsTax += remainingLTCG * 0.20;
     }
 
-    // NIIT
     const netInvestmentIncome = shortTermGains + longTermGains;
     const niitBase = Math.max(0, Math.min(netInvestmentIncome, agi - NIIT_THRESHOLD_MFJ));
     const newNiit = niitBase * NIIT_RATE;
 
     const newTotalFederalTax = newOrdinaryTax + newCapitalGainsTax + newNiit;
-    // All other taxes unchanged for this purpose
     const newTotalTaxBurden = newTotalFederalTax + ficaTax + stateTax + sdiTax + localTax;
     const newAnnualTakeHome = totalIncome - newTotalTaxBurden - k401Ded - hsaDed - medicalDed;
-    const newMonthlyTakeHome = newAnnualTakeHome / 12;
-    return newMonthlyTakeHome;
+    return newAnnualTakeHome / 12;
 }
-// Add helper to calculate state-level tax impact from deduction loss
+
 function calcStateMonthlyTakeHomeDelta({
-    origDeduction, newDeduction, agi, state, stateStandardDed, stateTaxBrackets, localTax, sdiTax
+    origDeduction, newDeduction, agi, stateTaxBrackets, localTax, sdiTax
 }) {
     if (!stateTaxBrackets || stateTaxBrackets.length === 0) return 0;
     const stateTaxableIncomeOrig = Math.max(0, agi - origDeduction);
@@ -141,7 +184,6 @@ function calcStateMonthlyTakeHomeDelta({
     return (origStateTax - newStateTax) / 12;
 }
 
-// --- Updated Function for Home Value Projection and Break-Even Analysis ---
 function calculateHomeValueProjection({
     purchasePrice,
     mortgageAmount,
@@ -161,35 +203,29 @@ function calculateHomeValueProjection({
     const annualRent = monthlyRent * 12;
     const downPayment = purchasePrice - mortgageAmount;
 
-    // Initial costs when buying
     const closingCostsBuyingAmount = purchasePrice * (closingCostsBuying / 100);
     const initialInvestment = downPayment + closingCostsBuyingAmount;
 
-    // Calculate monthly mortgage payment
     const monthlyRate = mortgageRate / 100 / 12;
     const numberOfPayments = 30 * 12;
     const monthlyMortgagePI = mortgageAmount * (monthlyRate * Math.pow(1 + monthlyRate, numberOfPayments)) / (Math.pow(1 + monthlyRate, numberOfPayments) - 1);
 
-    // Annual costs
     const annualPropertyTax = purchasePrice * (propertyTaxRate / 100);
     const annualMaintenance = purchasePrice * (maintenanceRate / 100);
     const annualHousingCost = (monthlyMortgagePI * 12) + annualPropertyTax + insuranceAnnual + annualMaintenance;
 
-    // Track remaining mortgage balance
     let mortgageBalance = mortgageAmount;
     let homeValue = purchasePrice;
     let totalRentPaid = 0;
-    let totalHousingCost = 0; // Don't include initial investment in housing costs
+    let totalHousingCost = 0;
     let breakEvenYear = null;
 
     const stateTaxBrackets = STATE_TAX_DATA[state] || [];
-    const capitalGainsTaxRate = 0.15; // Assume 15% LTCG rate for simplicity
+    const capitalGainsTaxRate = 0.15;
 
     for (let year = 1; year <= years; year++) {
-        // Calculate appreciation
         homeValue = homeValue * (1 + annualAppreciationRate / 100);
 
-        // Calculate interest and principal for the year
         let yearlyInterest = 0;
         let yearlyPrincipal = 0;
 
@@ -202,54 +238,34 @@ function calculateHomeValueProjection({
             mortgageBalance -= monthlyPrincipal;
         }
 
-        // Calculate equity
         const equity = homeValue - Math.max(0, mortgageBalance);
-
-        // Annual housing costs (excluding initial investment)
         totalHousingCost += annualHousingCost;
-
-        // Annual rent costs
         totalRentPaid += annualRent;
 
-        // Calculate potential sale scenario at this point
         const closingCostsSellingAmount = homeValue * (closingCostsSelling / 100);
         const potentialCapitalGains = Math.max(0, homeValue - purchasePrice - HOME_CAPITAL_GAINS_EXCLUSION_MFJ);
 
-        // Calculate capital gains tax
         let capitalGainsTax = 0;
         if (potentialCapitalGains > 0) {
-            // Federal capital gains tax
             capitalGainsTax = potentialCapitalGains * capitalGainsTaxRate;
-
-            // State capital gains tax (if applicable)
             if (stateTaxBrackets.length > 0) {
-                // Simplified state tax calculation for capital gains
                 const stateRate = stateTaxBrackets[stateTaxBrackets.length - 1].rate;
                 capitalGainsTax += potentialCapitalGains * stateRate;
             }
         }
 
-        // Net proceeds from sale
         const netProceedsFromSale = homeValue - closingCostsSellingAmount - capitalGainsTax - Math.max(0, mortgageBalance);
 
-        // Calculate opportunity cost of down payment (simplified)
-        const opportunityCostRate = 0.05; // 5% alternative investment return
+        const opportunityCostRate = 0.05;
         const opportunityCost = initialInvestment * Math.pow(1 + opportunityCostRate, year) - initialInvestment;
 
-        // UPDATED LOGIC: Break-even analysis
-        // Buy scenario: Net proceeds minus initial investment
         const homeOwnershipNetValue = netProceedsFromSale - initialInvestment;
-
-        // UPDATED LOGIC: Rent scenario: Total rent paid MINUS investment returns
         const rentInvestmentScenario = totalRentPaid - opportunityCost;
 
-        // Determine if this is the break-even point
-        // Break-even occurs when the buy scenario becomes better than the rent scenario
         if (homeOwnershipNetValue <= rentInvestmentScenario && breakEvenYear === null) {
             breakEvenYear = year;
         }
 
-        // Calculate CAGR if we were to sell now
         let cagr = 0;
         if (netProceedsFromSale > initialInvestment && year > 0) {
             cagr = (Math.pow(netProceedsFromSale / initialInvestment, 1 / year) - 1) * 100;
@@ -269,7 +285,7 @@ function calculateHomeValueProjection({
             opportunityCost,
             rentInvestmentScenario,
             homeOwnershipNetValue,
-            breakEven: rentInvestmentScenario - homeOwnershipNetValue, // Positive when renting is better
+            breakEven: rentInvestmentScenario - homeOwnershipNetValue,
             cagr
         });
     }
@@ -282,9 +298,9 @@ function calculateHomeValueProjection({
 }
 
 // --- Helper Components ---
-const InputField = React.memo(({ label, value, onChange, placeholder, type = 'number', isRate = false }) => (
+const InputField = React.memo(({ label, value, onChange, placeholder, type = 'number', isRate = false, disabled = false }) => (
     <div className="w-full">
-        <label className="block text-sm font-medium text-gray-700 mb-1">
+        <label className={`block text-sm font-medium mb-1 ${disabled ? 'text-gray-400' : 'text-gray-700'}`}>
             {label}
         </label>
         <div className="relative">
@@ -294,12 +310,14 @@ const InputField = React.memo(({ label, value, onChange, placeholder, type = 'nu
                 value={value}
                 onChange={e => onChange(e.target.value)}
                 placeholder={placeholder}
-                className={`w-full pr-4 py-2 bg-gray-50 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 transition ${!isRate && type === 'number' ? 'pl-7' : 'pl-3'}`}
+                disabled={disabled}
+                className={`w-full pr-4 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 transition ${disabled ? 'bg-gray-200 text-gray-500 cursor-not-allowed' : 'bg-gray-50'} ${!isRate && type === 'number' ? 'pl-7' : 'pl-3'}`}
             />
             {isRate && <span className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500">%</span>}
         </div>
     </div>
 ));
+
 const StateCheckbox = React.memo(({ state, isSelected, onChange }) => (
     <label className="flex items-center space-x-2 p-2 rounded-md hover:bg-gray-100 cursor-pointer">
         <input
@@ -348,7 +366,6 @@ const AnalysisCharts = ({ resultsByState, selectedStates }) => {
         return { name: STATE_ABBREVIATIONS[state] || state, Delta: stateValue - baseValue };
     });
 
-    // UPDATED: Now uses monthlyNetSavings
     const netSavingsDeltaData = selectedStates.map(state => {
         const baseValue = netCashDeltaView === 'monthly'
             ? (resultsByState[baseState]?.monthlyNetSavings || 0)
@@ -426,7 +443,7 @@ const AnalysisCharts = ({ resultsByState, selectedStates }) => {
     );
 };
 
-// --- NEW: Cash Flow Analysis Component ---
+// --- Cash Flow Analysis Component ---
 const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, handleCashFlowInputChange }) => {
     const expenseCategories = ['Utilities', 'Car P&I', 'Food', 'Childcare', 'Entertainment', 'Travel', 'Other'];
     return (
@@ -442,7 +459,7 @@ const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, hand
                     </thead>
                     <tbody className="divide-y divide-gray-200">
                         <tr className="bg-gray-100">
-                            <td className="px-4 py-3 font-semibold text-sm">Net Cash After Housing</td>
+                            <td className="px-4 py-3 font-semibold text-sm">Net Cash After Housing (Buy)</td>
                             {selectedStates.map(state => <td key={state} className="px-4 py-3 text-right font-mono font-semibold text-sm">{formatCurrency(resultsByState[state]?.monthlyNetCash)}</td>)}
                         </tr>
                         {expenseCategories.map(cat => (
@@ -465,12 +482,16 @@ const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, hand
                             </tr>
                         ))}
                         <tr className="bg-gray-100">
-                            <td className="px-4 py-3 font-semibold text-sm">Total Monthly Expenses</td>
+                            <td className="px-4 py-3 font-semibold text-sm">Total Monthly Living Expenses</td>
                             {selectedStates.map(state => <td key={state} className="px-4 py-3 text-right font-mono font-semibold text-sm text-red-600">{formatCurrency(resultsByState[state]?.totalMonthlyExpenses)}</td>)}
                         </tr>
                         <tr className="bg-green-100">
-                            <td className="px-4 py-3 font-bold text-sm text-green-800">Final Monthly Net Savings</td>
+                            <td className="px-4 py-3 font-bold text-sm text-green-800">Final Monthly Net Savings (Buy)</td>
                             {selectedStates.map(state => <td key={state} className="px-4 py-3 text-right font-mono font-bold text-sm text-green-800">{formatCurrency(resultsByState[state]?.monthlyNetSavings)}</td>)}
+                        </tr>
+                        <tr className="bg-blue-50">
+                            <td className="px-4 py-3 font-bold text-sm text-blue-800">Final Monthly Net Savings (Rent)</td>
+                            {selectedStates.map(state => <td key={state} className="px-4 py-3 text-right font-mono font-bold text-sm text-blue-800">{formatCurrency(resultsByState[state]?.rent?.monthlyNetSavings)}</td>)}
                         </tr>
                     </tbody>
                 </table>
@@ -479,14 +500,15 @@ const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, hand
     );
 };
 
-
-// --- Retirement Analysis Component ---
-// UPDATED: State is lifted up, now receives props for inputs and handlers
-const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, handleRetirementInputChange }) => {
+// --- Retirement & Financial Independence Analysis Component ---
+const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, handleRetirementInputChange, preTaxAnnualSavings }) => {
     const { portfolioGrowthRate, currentAge, retirementAge, currentAssets, baseAnnualSavings, fiNumber, swr } = retirementInputs;
     const { setPortfolioGrowthRate, setCurrentAge, setRetirementAge, setCurrentAssets, setBaseAnnualSavings, setFiNumber, setSwr } = handleRetirementInputChange;
 
     const [baseState, setBaseState] = useState(selectedStates[0] || '');
+    const [housingScenarioMode, setHousingScenarioMode] = useState('buy'); // 'buy' | 'rent'
+    const [includePreTaxInFI, setIncludePreTaxInFI] = useState(true);
+    const [useExactCashFlowSavings, setUseExactCashFlowSavings] = useState(false);
 
     useEffect(() => {
         if (!selectedStates.includes(baseState) && selectedStates.length > 0) {
@@ -496,17 +518,23 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
 
     const yearsToProject = useMemo(() => Math.max(0, Number(retirementAge) - Number(currentAge)), [retirementAge, currentAge]);
 
+    const getStateAnnualNetSavings = useCallback((state) => {
+        if (!resultsByState[state]) return 0;
+        const monthlySavings = housingScenarioMode === 'rent'
+            ? (resultsByState[state].rent?.monthlyNetSavings || 0)
+            : (resultsByState[state].monthlyNetSavings || 0);
+        return monthlySavings * 12;
+    }, [resultsByState, housingScenarioMode]);
+
     const projectionData = useMemo(() => {
         if (!baseState || !resultsByState[baseState]) return [];
 
-        // UPDATED: Use monthlyNetSavings
-        const baseAnnualNetSavings = (resultsByState[baseState].monthlyNetSavings || 0) * 12;
+        const baseAnnualNetSavings = getStateAnnualNetSavings(baseState);
 
         return selectedStates.map(state => {
             if (!resultsByState[state]) return null;
 
-            // UPDATED: Use monthlyNetSavings
-            const stateAnnualNetSavings = (resultsByState[state].monthlyNetSavings || 0) * 12;
+            const stateAnnualNetSavings = getStateAnnualNetSavings(state);
             const annualDifference = stateAnnualNetSavings - baseAnnualNetSavings;
 
             const rate = portfolioGrowthRate / 100;
@@ -524,24 +552,27 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                 chartData: futureValueChartData,
             };
         }).filter(Boolean);
-    }, [resultsByState, baseState, portfolioGrowthRate, currentAge, yearsToProject, selectedStates]);
+    }, [resultsByState, baseState, portfolioGrowthRate, currentAge, yearsToProject, selectedStates, getStateAnnualNetSavings]);
 
     const backsolverCalculations = useMemo(() => {
         if (!baseState || !resultsByState[baseState]) return { table: [], chart: [] };
 
         const rate = portfolioGrowthRate / 100;
         const targetAssets = Number(fiNumber);
-        // UPDATED: Use monthlyNetSavings
-        const baseStateAnnualNetSavings = (resultsByState[baseState].monthlyNetSavings || 0) * 12;
+        const baseStateAnnualNetSavings = getStateAnnualNetSavings(baseState);
+        const preTaxContribution = includePreTaxInFI ? preTaxAnnualSavings : 0;
 
         let maxYears = 0;
-        const tableData = [];
+        const rawRows = [];
 
         for (const state of selectedStates) {
-            // UPDATED: Use monthlyNetSavings
-            const stateAnnualNetSavings = (resultsByState[state]?.monthlyNetSavings || 0) * 12;
+            const stateAnnualNetSavings = getStateAnnualNetSavings(state);
             const cashDelta = stateAnnualNetSavings - baseStateAnnualNetSavings;
-            const totalAnnualContribution = Number(baseAnnualSavings) + cashDelta;
+
+            // Either compound exact Cash Flow tab net savings directly, or add state cash delta to manual baseAnnualSavings
+            const totalAnnualContribution = useExactCashFlowSavings
+                ? stateAnnualNetSavings + preTaxContribution
+                : Number(baseAnnualSavings) + preTaxContribution + cashDelta;
 
             let years = Infinity;
             if (totalAnnualContribution <= 0 && (Number(currentAssets) * rate) <= 0) {
@@ -553,21 +584,29 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                     if (val1 > 0 && val2 > 0) {
                         years = Math.log(val1 / val2) / Math.log(1 + rate);
                     }
-                } else { // Handle 0% growth rate
+                } else {
                     if (totalAnnualContribution > 0) {
                         years = (targetAssets - Number(currentAssets)) / totalAnnualContribution;
                     }
                 }
             }
 
-            const finalYears = years > 100 ? Infinity : years;
+            const finalYears = (years > 100 || years < 0) ? Infinity : years;
             if (isFinite(finalYears)) {
                 maxYears = Math.max(maxYears, Math.ceil(finalYears));
             }
-            tableData.push({ state, years: finalYears, totalAnnualContribution });
+            rawRows.push({ state, years: finalYears, totalAnnualContribution, cashDelta, stateAnnualNetSavings });
         }
 
-        maxYears = Math.min(maxYears + 2, 50); // Add a buffer and cap at 50 years
+        const baseRow = rawRows.find(r => r.state === baseState);
+        const baseYears = baseRow ? baseRow.years : Infinity;
+
+        const tableData = rawRows.map(row => ({
+            ...row,
+            yearsDeltaVsBase: (isFinite(row.years) && isFinite(baseYears)) ? (row.years - baseYears) : null
+        }));
+
+        maxYears = Math.min(maxYears + 2, 50);
 
         const chartData = tableData.map(({ state, totalAnnualContribution }) => {
             let series = [{ age: Number(currentAge), value: Number(currentAssets) }];
@@ -575,18 +614,18 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
             for (let i = 1; i <= maxYears; i++) {
                 assets = assets * (1 + rate) + totalAnnualContribution;
                 series.push({ age: Number(currentAge) + i, value: assets });
-                if (assets > targetAssets) break; // Stop charting after reaching FI
+                if (assets > targetAssets) break;
             }
             return { state, data: series };
         });
 
         return { table: tableData, chart: chartData, maxYears };
-    }, [resultsByState, selectedStates, currentAssets, fiNumber, portfolioGrowthRate, baseAnnualSavings, baseState, currentAge]);
+    }, [resultsByState, selectedStates, currentAssets, fiNumber, portfolioGrowthRate, baseAnnualSavings, baseState, currentAge, getStateAnnualNetSavings, includePreTaxInFI, preTaxAnnualSavings, useExactCashFlowSavings]);
 
     if (selectedStates.length < 1) {
         return (
             <div className="bg-white p-6 rounded-xl shadow-lg border border-gray-200">
-                <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 mb-4">Retirement Projection</h2>
+                <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 mb-4">Retirement & FI Projection</h2>
                 <p className="text-gray-600">Please select at least one state to run retirement calculations.</p>
             </div>
         );
@@ -596,25 +635,156 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
 
     return (
         <div className="space-y-8">
-            {/* Savings Projection */}
+            {/* Shared Controls Banner */}
+            <div className="bg-indigo-50 p-4 rounded-xl border border-indigo-200 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                    <label htmlFor="baseStateSelectRetire" className="text-sm font-semibold text-indigo-900">Benchmark State:</label>
+                    <select id="baseStateSelectRetire" value={baseState} onChange={(e) => setBaseState(e.target.value)} className="p-1.5 text-sm border border-indigo-300 rounded-md bg-white font-medium">
+                        {selectedStates.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-indigo-900">Housing Mode:</span>
+                    <div className="inline-flex rounded-md shadow-sm">
+                        <button
+                            onClick={() => setHousingScenarioMode('buy')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-l-md border ${housingScenarioMode === 'buy' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                        >
+                            Buy (PITI)
+                        </button>
+                        <button
+                            onClick={() => setHousingScenarioMode('rent')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-r-md border ${housingScenarioMode === 'rent' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                        >
+                            Rent
+                        </button>
+                    </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center space-x-2 cursor-pointer text-sm text-indigo-900 font-medium">
+                        <input
+                            type="checkbox"
+                            checked={useExactCashFlowSavings}
+                            onChange={(e) => setUseExactCashFlowSavings(e.target.checked)}
+                            className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>Use Exact Cash Flow Tab Net Savings</span>
+                    </label>
+
+                    <label className="flex items-center space-x-2 cursor-pointer text-sm text-indigo-900 font-medium">
+                        <input
+                            type="checkbox"
+                            checked={includePreTaxInFI}
+                            onChange={(e) => setIncludePreTaxInFI(e.target.checked)}
+                            className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>Include 401(k) + HSA ({formatCurrency(preTaxAnnualSavings)}/yr)</span>
+                    </label>
+                </div>
+            </div>
+
+            {/* Financial Independence Backsolver */}
             <div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200">
-                <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">Retirement Savings Projection</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+                <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">
+                    Financial Independence Backsolver ({housingScenarioMode === 'buy' ? 'Buy Scenario' : 'Rent Scenario'})
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+                    <InputField label="Current Invested Assets" value={currentAssets} onChange={setCurrentAssets} />
+                    <InputField
+                        label={useExactCashFlowSavings ? `Cash Flow Tab (${STATE_ABBREVIATIONS[baseState] || baseState})` : `Base After-Tax Savings (${STATE_ABBREVIATIONS[baseState] || baseState})`}
+                        value={useExactCashFlowSavings ? Math.round(getStateAnnualNetSavings(baseState)) : baseAnnualSavings}
+                        onChange={setBaseAnnualSavings}
+                        disabled={useExactCashFlowSavings}
+                    />
+                    <InputField label="FI Target Net Worth" value={fiNumber} onChange={setFiNumber} />
+                    <InputField label="Real Growth Rate" value={portfolioGrowthRate} onChange={setPortfolioGrowthRate} isRate={true} />
+                    <InputField label="Safe Withdrawal Rate" value={swr} onChange={setSwr} isRate={true} />
+                </div>
+
+                <div className="overflow-x-auto mt-6">
+                    <table className="min-w-full divide-y divide-gray-200">
+                        <thead className="bg-gray-50">
+                            <tr>
+                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">State</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Annual Cash Delta vs. {STATE_ABBREVIATIONS[baseState] || baseState}</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Total Annual FI Savings</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Years to FI</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Work Time vs. {STATE_ABBREVIATIONS[baseState] || baseState}</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Age at FI</th>
+                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Annual Income at FI</th>
+                            </tr>
+                        </thead>
+                        <tbody className="bg-white divide-y divide-gray-200">
+                            {backsolverCalculations.table.map(res => {
+                                const isBase = res.state === baseState;
+                                const delta = res.yearsDeltaVsBase;
+                                return (
+                                    <tr key={res.state} className={isBase ? 'bg-indigo-50/60 font-medium' : ''}>
+                                        <td className="px-4 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">
+                                            {res.state} {isBase && <span className="ml-1 text-xs text-indigo-600 font-normal">(Base)</span>}
+                                        </td>
+                                        <td className={`px-4 py-4 whitespace-nowrap text-sm text-right font-mono ${res.cashDelta > 0 ? 'text-green-600' : res.cashDelta < 0 ? 'text-red-600' : 'text-gray-500'}`}>
+                                            {isBase ? '$0' : `${res.cashDelta > 0 ? '+' : ''}${formatCurrency(res.cashDelta)}`}
+                                        </td>
+                                        <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(res.totalAnnualContribution)}</td>
+                                        <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono font-bold">
+                                            {isFinite(res.years) ? `${res.years.toFixed(1)} yrs` : 'Never'}
+                                        </td>
+                                        <td className={`px-4 py-4 whitespace-nowrap text-sm text-right font-mono font-bold ${isBase ? 'text-gray-500' : delta < 0 ? 'text-green-600' : delta > 0 ? 'text-red-600' : 'text-gray-600'}`}>
+                                            {isBase
+                                                ? 'Baseline'
+                                                : delta === null
+                                                    ? 'N/A'
+                                                    : delta < 0
+                                                        ? `${Math.abs(delta).toFixed(1)} yrs sooner`
+                                                        : delta > 0
+                                                            ? `+${delta.toFixed(1)} yrs longer`
+                                                            : '0.0 yrs'}
+                                        </td>
+                                        <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">
+                                            {isFinite(res.years) ? (Number(currentAge) + res.years).toFixed(1) : 'N/A'}
+                                        </td>
+                                        <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(annualRetirementIncome)}</td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                    <p className="mt-3 text-xs text-gray-500">
+                        <b>Work Time vs. {baseState}</b> shows how many additional years you must work (or years shaved off) to hit {formatCurrency(fiNumber)} assuming {portfolioGrowthRate}% annual compounding.
+                    </p>
+                </div>
+
+                <h3 className="text-lg sm:text-xl font-semibold text-center mb-4 mt-8">Path to Financial Independence</h3>
+                <ResponsiveContainer width="100%" height={380}>
+                    <LineChart margin={{ top: 5, right: 20, left: -10, bottom: 5 }}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis type="number" dataKey="age" domain={['dataMin', 'dataMax']} tickFormatter={(tick) => `Age ${tick}`} allowDecimals={false} />
+                        <YAxis tickFormatter={(value) => formatCurrency(value, 0)} />
+                        <Tooltip formatter={(value, name) => [formatCurrency(value, 0), name]} />
+                        <Legend />
+                        <ReferenceLine y={Number(fiNumber)} label={{ value: `FI Target: ${formatCurrency(fiNumber)}`, position: 'insideTopLeft' }} stroke="red" strokeDasharray="3 3" />
+                        {backsolverCalculations.chart.map((series, index) => (
+                            <Line key={series.state} type="monotone" dataKey="value" data={series.data} name={series.state} stroke={`hsl(${index * 65}, 70%, 45%)`} strokeWidth={2.5} dot={false} />
+                        ))}
+                    </LineChart>
+                </ResponsiveContainer>
+            </div>
+
+            {/* Fixed-Age Wealth Delta Projection */}
+            <div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200">
+                <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">Compounded Savings Delta by Target Age</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end max-w-md">
                     <InputField label="Current Age" value={currentAge} onChange={setCurrentAge} />
                     <InputField label="Target Retirement Age" value={retirementAge} onChange={setRetirementAge} />
-                    <InputField label="Portfolio Growth Rate" value={portfolioGrowthRate} onChange={setPortfolioGrowthRate} isRate={true} />
-                    <div className="w-full">
-                        <label htmlFor="baseStateSelectRetire" className="block text-sm font-medium text-gray-700 mb-1">Compare Against</label>
-                        <select id="baseStateSelectRetire" value={baseState} onChange={(e) => setBaseState(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md bg-white">
-                            {selectedStates.map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                    </div>
                 </div>
 
                 {selectedStates.length > 1 && (
                     <>
-                        <h3 className="text-lg sm:text-xl font-semibold text-center mb-4 mt-8">Projected Additional Savings Growth by Age {retirementAge}</h3>
-                        <ResponsiveContainer width="100%" height={400}>
+                        <h3 className="text-lg sm:text-xl font-semibold text-center mb-4 mt-8">Projected Additional Wealth vs. {baseState} by Age {retirementAge}</h3>
+                        <ResponsiveContainer width="100%" height={350}>
                             <LineChart margin={{ top: 5, right: 20, left: -10, bottom: 5 }}>
                                 <CartesianGrid strokeDasharray="3 3" />
                                 <XAxis type="number" dataKey="year" domain={[Number(currentAge), Number(retirementAge)]} tickFormatter={(tick) => `Age ${tick}`} />
@@ -623,7 +793,7 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                                 <Legend />
                                 <ReferenceLine y={0} stroke="#000" />
                                 {projectionData.map((data, index) => (
-                                    <Line key={data.state} type="monotone" dataKey="value" data={data.chartData} name={`${data.state} vs ${baseState}`} stroke={`hsl(${index * 60}, 70%, 50%)`} strokeWidth={2} dot={false} />
+                                    <Line key={data.state} type="monotone" dataKey="value" data={data.chartData} name={`${data.state} vs ${baseState}`} stroke={`hsl(${index * 65}, 70%, 45%)`} strokeWidth={2} dot={false} />
                                 ))}
                             </LineChart>
                         </ResponsiveContainer>
@@ -634,7 +804,7 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                                     <tr>
                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">State</th>
                                         <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Annual Savings Difference</th>
-                                        <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Potential Value at Age {retirementAge}</th>
+                                        <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Compounded Value Delta at Age {retirementAge}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="bg-white divide-y divide-gray-200">
@@ -655,65 +825,11 @@ const RetirementAnalysis = ({ resultsByState, selectedStates, retirementInputs, 
                     </>
                 )}
             </div>
-
-            {/* Backsolver */}
-            <div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200">
-                <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">Financial Independence Backsolver</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
-                    <InputField label="Current Assets" value={currentAssets} onChange={setCurrentAssets} />
-                    <InputField label={`Base Annual Savings (in ${baseState})`} value={baseAnnualSavings} onChange={setBaseAnnualSavings} />
-                    <InputField label="FI Target Amount" value={fiNumber} onChange={setFiNumber} />
-                    <InputField label="Safe Withdrawal Rate" value={swr} onChange={setSwr} isRate={true} />
-                </div>
-
-                <h3 className="text-lg sm:text-xl font-semibold text-center mb-4 mt-8">Path to Financial Independence</h3>
-                <ResponsiveContainer width="100%" height={400}>
-                    <LineChart margin={{ top: 5, right: 20, left: -10, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" />
-                        <XAxis type="number" dataKey="age" domain={['dataMin', 'dataMax']} tickFormatter={(tick) => `Age ${tick}`} allowDecimals={false} />
-                        <YAxis tickFormatter={(value) => formatCurrency(value, 0)} />
-                        <Tooltip formatter={(value, name) => [formatCurrency(value, 0), name]} />
-                        <Legend />
-                        <ReferenceLine y={Number(fiNumber)} label={{ value: `FI Target: ${formatCurrency(fiNumber)}`, position: 'insideTopLeft' }} stroke="red" strokeDasharray="3 3" />
-                        {backsolverCalculations.chart.map((series, index) => (
-                            <Line key={series.state} type="monotone" dataKey="value" data={series.data} name={series.state} stroke={`hsl(${index * 60}, 70%, 50%)`} strokeWidth={2} dot={false} />
-                        ))}
-                    </LineChart>
-                </ResponsiveContainer>
-
-                <div className="overflow-x-auto mt-6">
-                    <table className="min-w-full divide-y divide-gray-200">
-                        <thead className="bg-gray-50">
-                            <tr>
-                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">State</th>
-                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Adjusted Annual Savings</th>
-                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Years to FI</th>
-                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Retirement Age</th>
-                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Est. Annual Income at FI</th>
-                            </tr>
-                        </thead>
-                        <tbody className="bg-white divide-y divide-gray-200">
-                            {backsolverCalculations.table.map(res => (
-                                <tr key={res.state}>
-                                    <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{res.state}</td>
-                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(res.totalAnnualContribution)}</td>
-                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">{isFinite(res.years) ? res.years.toFixed(1) : 'Never'}</td>
-                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">{isFinite(res.years) ? (Number(currentAge) + res.years).toFixed(1) : 'N/A'}</td>
-                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(annualRetirementIncome)}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                    <p className="mt-3 text-xs text-gray-500">
-                        <b>Years to FI</b> is the time it takes for your current assets, plus compounded annual savings, to reach your FI Target. Assumes a {portfolioGrowthRate}% portfolio growth rate.
-                    </p>
-                </div>
-            </div>
         </div>
     );
 };
 
-// --- NEW: Home-Ownership Break-Even Analysis Component ---
+// --- Home-Ownership Break-Even Analysis Component ---
 const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakEvenInputs, handleBreakEvenInputChange }) => {
     const [activeState, setActiveState] = useState(selectedStates[0] || '');
     const [activeTimeframe, setActiveTimeframe] = useState('10');
@@ -755,16 +871,13 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
         const homeInsurance = Number(currentStateInputs.homeInsurance) || 0;
         const monthlyRent = Number(currentStateInputs.monthlyRent) || 0;
 
-        // UPDATED: Calculate purchase price from mortgage amount (assuming 80% LTV)
         const purchasePrice = mortgageAmount / 0.8;
-
-        // Calculate property tax rate if not explicitly set
         const calcPropertyTaxRate = propertyTaxRate || (purchasePrice > 0 ? (propertyTax / purchasePrice) * 100 : 1);
 
         return calculateHomeValueProjection({
-            purchasePrice: purchasePrice,
-            mortgageAmount: mortgageAmount,
-            mortgageRate: mortgageRate,
+            purchasePrice,
+            mortgageAmount,
+            mortgageRate,
             annualAppreciationRate: Number(annualAppreciationRate) || 3,
             years: Number(analysisYears) || 30,
             closingCostsBuying: Number(closingCostsBuying) || 2,
@@ -778,10 +891,8 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
     }, [activeState, resultsByState, stateInputs, annualAppreciationRate, closingCostsBuying,
         closingCostsSelling, analysisYears, propertyTaxRate, maintenanceRate]);
 
-    // Get data series for chart
     const chartData = useMemo(() => {
         if (!breakEvenAnalysis) return [];
-
         const years = Number(activeTimeframe) || 10;
 
         return breakEvenAnalysis.projections
@@ -811,7 +922,6 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                 <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">Home-Ownership Break-Even Analysis</h2>
 
                 <div className="flex flex-col lg:flex-row gap-6 mb-6">
-                    {/* Left side: inputs */}
                     <div className="flex-1 space-y-4">
                         <div className="flex items-center gap-4 mb-4">
                             <div className="w-full">
@@ -834,8 +944,8 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                                             key={option}
                                             onClick={() => setActiveTimeframe(option)}
                                             className={`flex-1 px-3 py-1 text-xs font-medium border ${activeTimeframe === option
-                                                    ? 'bg-indigo-500 text-white'
-                                                    : 'bg-white text-gray-600'
+                                                ? 'bg-indigo-500 text-white'
+                                                : 'bg-white text-gray-600'
                                                 } ${option === timeframeOptions[0] ? 'rounded-l-md' :
                                                     option === timeframeOptions[timeframeOptions.length - 1] ? 'rounded-r-md' : ''
                                                 }`}
@@ -848,51 +958,21 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <InputField
-                                label="Annual Home Appreciation (%)"
-                                value={annualAppreciationRate}
-                                onChange={setAnnualAppreciationRate}
-                                isRate={true}
-                            />
-                            <InputField
-                                label="Maintenance Cost (% of value/year)"
-                                value={maintenanceRate}
-                                onChange={setMaintenanceRate}
-                                isRate={true}
-                            />
-                            <InputField
-                                label="Buyer's Closing Costs (%)"
-                                value={closingCostsBuying}
-                                onChange={setClosingCostsBuying}
-                                isRate={true}
-                            />
-                            <InputField
-                                label="Seller's Closing Costs (%)"
-                                value={closingCostsSelling}
-                                onChange={setClosingCostsSelling}
-                                isRate={true}
-                            />
-                            <InputField
-                                label="Analysis Period (years)"
-                                value={analysisYears}
-                                onChange={setAnalysisYears}
-                            />
-                            <InputField
-                                label="Property Tax Rate (%)"
-                                value={propertyTaxRate}
-                                onChange={setPropertyTaxRate}
-                                isRate={true}
-                            />
+                            <InputField label="Annual Home Appreciation (%)" value={annualAppreciationRate} onChange={setAnnualAppreciationRate} isRate={true} />
+                            <InputField label="Maintenance Cost (% of value/year)" value={maintenanceRate} onChange={setMaintenanceRate} isRate={true} />
+                            <InputField label="Buyer's Closing Costs (%)" value={closingCostsBuying} onChange={setClosingCostsBuying} isRate={true} />
+                            <InputField label="Seller's Closing Costs (%)" value={closingCostsSelling} onChange={setClosingCostsSelling} isRate={true} />
+                            <InputField label="Analysis Period (years)" value={analysisYears} onChange={setAnalysisYears} />
+                            <InputField label="Property Tax Rate (%)" value={propertyTaxRate} onChange={setPropertyTaxRate} isRate={true} />
                         </div>
                     </div>
 
-                    {/* Right side: summary stats */}
                     <div className="lg:w-2/5 bg-gray-50 p-4 rounded-lg border border-gray-200">
                         <h3 className="text-lg font-semibold text-gray-800 mb-4">Analysis Summary for {activeState}</h3>
                         <div className="space-y-3">
                             <div className="flex justify-between items-center border-b pb-2">
-                                <span className="text-sm font-medium text-gray-600">Purchase Price:</span>
-                                <span className="text-sm font-semibold">{formatCurrency(stateInputs[activeState]?.mortgageAmount || 0)}</span>
+                                <span className="text-sm font-medium text-gray-600">Est. Purchase Price (80% LTV):</span>
+                                <span className="text-sm font-semibold">{formatCurrency((stateInputs[activeState]?.mortgageAmount || 0) / 0.8)}</span>
                             </div>
                             <div className="flex justify-between items-center border-b pb-2">
                                 <span className="text-sm font-medium text-gray-600">Monthly Rent Equivalent:</span>
@@ -909,7 +989,7 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                             <div className="flex justify-between items-center border-b pb-2">
                                 <span className="text-sm font-medium text-gray-600">Final CAGR After Costs:</span>
                                 <span className={`text-sm font-bold ${breakEvenAnalysis?.finalCAGR > 0 ? 'text-green-600' :
-                                        breakEvenAnalysis?.finalCAGR < 0 ? 'text-red-600' : 'text-gray-700'
+                                    breakEvenAnalysis?.finalCAGR < 0 ? 'text-red-600' : 'text-gray-700'
                                     }`}>
                                     {breakEvenAnalysis?.finalCAGR.toFixed(2)}%
                                 </span>
@@ -930,7 +1010,6 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                     </div>
                 </div>
 
-                {/* Chart */}
                 <h3 className="text-lg font-semibold text-gray-800 mb-4 mt-6">Break-Even Visualization ({activeTimeframe} Years)</h3>
                 <ResponsiveContainer width="100%" height={400}>
                     <LineChart data={chartData} margin={{ top: 10, right: 30, left: 10, bottom: 5 }}>
@@ -948,7 +1027,6 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                     </LineChart>
                 </ResponsiveContainer>
 
-                {/* Table */}
                 <div className="mt-8">
                     <div className="flex justify-between items-center mb-4">
                         <h3 className="text-lg font-semibold text-gray-800">Year-by-Year Breakdown</h3>
@@ -983,29 +1061,14 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                                             <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">
                                                 {row.year}{row.breakEven <= 0 ? ' ⭐' : ''}
                                             </td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">
-                                                {formatCurrency(row.homeValue)}
-                                            </td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">
-                                                {formatCurrency(row.equity)}
-                                            </td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">
-                                                {formatCurrency(row.mortgageBalance)}
-                                            </td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">
-                                                {formatCurrency(row.capitalGainsTax)}
-                                            </td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">
-                                                {formatCurrency(row.netProceedsFromSale)}
-                                            </td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">
-                                                {row.cagr.toFixed(2)}%
-                                            </td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">
-                                                {formatCurrency(row.rentInvestmentScenario)}
-                                            </td>
-                                            <td className={`px-4 py-2 whitespace-nowrap text-sm text-right font-mono ${row.breakEven <= 0 ? 'text-green-600' : 'text-red-600'
-                                                }`}>
+                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(row.homeValue)}</td>
+                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(row.equity)}</td>
+                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(row.mortgageBalance)}</td>
+                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(row.capitalGainsTax)}</td>
+                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(row.netProceedsFromSale)}</td>
+                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">{row.cagr.toFixed(2)}%</td>
+                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-mono">{formatCurrency(row.rentInvestmentScenario)}</td>
+                                            <td className={`px-4 py-2 whitespace-nowrap text-sm text-right font-mono ${row.breakEven <= 0 ? 'text-green-600' : 'text-red-600'}`}>
                                                 {formatCurrency(row.breakEven)}
                                             </td>
                                         </tr>
@@ -1014,8 +1077,7 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                         </table>
                     </div>
                     <p className="mt-3 text-xs text-gray-500">
-                        <b>Buy Advantage</b> shows the financial advantage of buying vs. renting at each point. Positive values mean buying is ahead.
-                        The star (⭐) indicates the break-even year.
+                        <b>Buy Advantage</b> shows the financial advantage of buying vs. renting at each point. The star (⭐) indicates the break-even year.
                     </p>
                 </div>
             </div>
@@ -1026,12 +1088,13 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
 export default function TaxCalculator() {
     const [activeView, setActiveView] = useState('comparison');
     const [showRentScenario, setShowRentScenario] = useState(true);
+    const [dualEarnerFica, setDualEarnerFica] = useState(true);
 
     const [income, setIncome] = useState(250000);
     const [stGains, setStGains] = useState(5000);
     const [ltGains, setLtGains] = useState(10000);
-    const [hsa, setHsa] = useState(8300);
-    const [k401, setK401] = useState(46000);
+    const [hsa, setHsa] = useState(9000);
+    const [k401, setK401] = useState(51000);
     const [medicalPremiums, setMedicalPremiums] = useState(6000);
     const [otherItemized, setOtherItemized] = useState(5000);
     const [selectedStates, setSelectedStates] = useState(['California', 'Ohio', 'Texas']);
@@ -1043,17 +1106,18 @@ export default function TaxCalculator() {
         'North Carolina': { mortgageAmount: 400000, mortgageRate: 5.7, propertyTax: 4000, homeInsurance: 1100, monthlyRent: 2000 },
     });
 
-    // NEW: State for cash flow inputs
     const [cashFlowInputs, setCashFlowInputs] = useState({});
 
-    // NEW: State for retirement inputs is lifted up
     const [retirementInputs, setRetirementInputs] = useState({
-        portfolioGrowthRate: 7, currentAge: 37, retirementAge: 50,
-        currentAssets: 100000, baseAnnualSavings: 25000,
-        fiNumber: 2000000, swr: 4,
+        portfolioGrowthRate: 7,
+        currentAge: 38,
+        retirementAge: 50,
+        currentAssets: 100000,
+        baseAnnualSavings: 25000,
+        fiNumber: 2000000,
+        swr: 4,
     });
 
-    // NEW: State for break-even analysis inputs
     const [breakEvenInputs, setBreakEvenInputs] = useState({
         annualAppreciationRate: 3,
         closingCostsBuying: 2,
@@ -1069,7 +1133,6 @@ export default function TaxCalculator() {
     const [expandedRows, setExpandedRows] = useState({});
     const [expandedSchedules, setExpandedSchedules] = useState({});
 
-    // UPDATED: New local storage key for new data structure
     const LOCAL_STORAGE_KEY = "taxScenariosV2";
 
     const getStoredScenarios = () => {
@@ -1089,10 +1152,9 @@ export default function TaxCalculator() {
 
     const handleSaveScenario = useCallback(() => {
         if (!scenarioName) { alert("Please enter a scenario name."); return; }
-        // UPDATED: Save all inputs including cash flow, retirement, and break-even
         const scenarioData = {
             income, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-            selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
+            dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
         };
         const updatedScenarios = { ...getStoredScenarios(), [scenarioName]: scenarioData };
         saveScenarios(updatedScenarios);
@@ -1100,7 +1162,7 @@ export default function TaxCalculator() {
         alert(`Scenario "${scenarioName}" saved!`);
         setScenarioName("");
     }, [scenarioName, income, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-        selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
+        dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
 
     const handleLoadScenario = useCallback((name) => {
         const scenario = savedScenarios[name];
@@ -1108,13 +1170,13 @@ export default function TaxCalculator() {
             setIncome(scenario.income ?? 250000);
             setStGains(scenario.stGains ?? 5000);
             setLtGains(scenario.ltGains ?? 10000);
-            setHsa(scenario.hsa ?? 8300);
-            setK401(scenario.k401 ?? 46000);
+            setHsa(scenario.hsa ?? 9000);
+            setK401(scenario.k401 ?? 51000);
             setMedicalPremiums(scenario.medicalPremiums ?? 6000);
             setOtherItemized(scenario.otherItemized ?? 5000);
+            setDualEarnerFica(scenario.dualEarnerFica ?? true);
             setSelectedStates(scenario.selectedStates ?? ['California', 'Texas']);
             setStateInputs(scenario.stateInputs ?? {});
-            // UPDATED: Load cash flow, retirement, and break-even inputs
             setCashFlowInputs(scenario.cashFlowInputs ?? {});
             setRetirementInputs(prev => ({ ...prev, ...(scenario.retirementInputs || {}) }));
             setBreakEvenInputs(prev => ({ ...prev, ...(scenario.breakEvenInputs || {}) }));
@@ -1137,28 +1199,25 @@ export default function TaxCalculator() {
             alert("Please select a scenario to update.");
             return;
         }
-        // UPDATED: Update with all inputs including break-even
         const scenarioData = {
             income, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-            selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
+            dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
         };
         const updatedScenarios = { ...getStoredScenarios(), [selectedScenario]: scenarioData };
         saveScenarios(updatedScenarios);
         setSavedScenarios(updatedScenarios);
         alert(`Scenario "${selectedScenario}" updated!`);
     }, [selectedScenario, income, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-        selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
+        dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
 
     const handleStateInputChange = useCallback((state, field, value) => {
         setStateInputs(prev => ({ ...prev, [state]: { ...(prev[state] || {}), [field]: value } }));
     }, []);
 
-    // NEW: Handler for cash flow inputs
     const handleCashFlowInputChange = useCallback((state, field, value) => {
         setCashFlowInputs(prev => ({ ...prev, [state]: { ...(prev[state] || {}), [field]: value } }));
     }, []);
 
-    // NEW: Handlers for lifted retirement state
     const handleRetirementInputChange = useMemo(() => ({
         setPortfolioGrowthRate: (val) => setRetirementInputs(p => ({ ...p, portfolioGrowthRate: val })),
         setCurrentAge: (val) => setRetirementInputs(p => ({ ...p, currentAge: val })),
@@ -1169,7 +1228,6 @@ export default function TaxCalculator() {
         setSwr: (val) => setRetirementInputs(p => ({ ...p, swr: val })),
     }), []);
 
-    // NEW: Handlers for break-even analysis inputs
     const handleBreakEvenInputChange = useMemo(() => ({
         setAnnualAppreciationRate: (val) => setBreakEvenInputs(p => ({ ...p, annualAppreciationRate: val })),
         setClosingCostsBuying: (val) => setBreakEvenInputs(p => ({ ...p, closingCostsBuying: val })),
@@ -1191,12 +1249,11 @@ export default function TaxCalculator() {
                     [state]: { mortgageAmount: 500000, mortgageRate: 6.0, propertyTax: 7000, homeInsurance: 1200, localTaxRate: 0, monthlyRent: 2000 }
                 }));
             }
-
             return newSelectedStates;
         });
     }, [stateInputs]);
 
-    // --- CALCULATION LOGIC ---
+    // --- 2027 TAX CALCULATION ENGINE ---
     const resultsByState = useMemo(() => {
         const newResults = {};
         const grossIncome = Number(income) || 0;
@@ -1211,15 +1268,17 @@ export default function TaxCalculator() {
         const aboveTheLineDeductions = k401Ded + hsaDed + medicalDed;
         const agi = totalIncome - aboveTheLineDeductions;
 
-        const ssWageBase = 182400;
-        const ssTax = Math.min(grossIncome, ssWageBase) * 0.062;
+        const effectiveSsCap = dualEarnerFica ? SS_WAGE_BASE_2027 * 2 : SS_WAGE_BASE_2027;
+        const ssTax = Math.min(grossIncome, effectiveSsCap) * 0.062;
         const medicareTax = grossIncome * 0.0145;
-        const additionalMedicareTax = agi > 250000 ? (agi - 250000) * 0.009 : 0;
+        const additionalMedicareTax = grossIncome > 250000 ? (grossIncome - 250000) * 0.009 : 0;
         const ficaTax = ssTax + medicareTax + additionalMedicareTax;
+
+        const effectiveSaltCap = getEffectiveSaltCap(agi);
 
         selectedStates.forEach(state => {
             const currentStateInputs = stateInputs[state] || {};
-            const currentCashFlowInputs = cashFlowInputs[state] || {}; // NEW
+            const currentCashFlowInputs = cashFlowInputs[state] || {};
             const mortgageAmountVal = Number(currentStateInputs.mortgageAmount) || 0;
             const mortgageRateVal = Number(currentStateInputs.mortgageRate) || 0;
             const propertyTaxVal = Number(currentStateInputs.propertyTax) || 0;
@@ -1236,6 +1295,7 @@ export default function TaxCalculator() {
                 annualRate: mortgageRateVal,
                 years: 1
             })[0]?.interest || 0;
+
             const federalDeductibleMortgagePrincipal = Math.min(mortgageAmountVal, FEDERAL_MORTGAGE_DEBT_LIMIT);
             const federalAnnualMortgageInterest = getInterestSchedule({
                 amount: federalDeductibleMortgagePrincipal,
@@ -1243,22 +1303,26 @@ export default function TaxCalculator() {
                 years: 1
             })[0]?.interest || 0;
 
-            const stateItemizedDed = stateAnnualMortgageInterest + propertyTaxVal + otherItemizedVal;
+            const stateItemizedDed = state === 'Colorado'
+                ? federalAnnualMortgageInterest + Math.min(propertyTaxVal, effectiveSaltCap) + otherItemizedVal
+                : stateAnnualMortgageInterest + propertyTaxVal + otherItemizedVal;
             const stateStandardDed = STATE_STANDARD_DEDUCTIONS_MFJ[state] || 0;
             const stateDeductionToUse = Math.max(stateItemizedDed, stateStandardDed);
             const stateTaxableIncome = Math.max(0, stateAgi - stateDeductionToUse);
+
             const stateTax = calculateTax(stateTaxableIncome, STATE_TAX_DATA[state] || []);
             const sdiTax = state === 'California' ? grossIncome * CA_SDI_RATE : 0;
-            const localTax = localTaxRateVal > 0 ? agi * localTaxRateVal : 0;
+            const localTax = localTaxRateVal > 0 ? grossIncome * localTaxRateVal : 0;
 
-            let totalSaltPaid = stateTax + propertyTaxVal + sdiTax + localTax;
-            const cappedSalt = Math.min(totalSaltPaid, SALT_CAP);
+            const totalSaltPaid = stateTax + propertyTaxVal + sdiTax + localTax;
+            const cappedSalt = Math.min(totalSaltPaid, effectiveSaltCap);
             const totalFederalItemizedDeductions = federalAnnualMortgageInterest + cappedSalt + otherItemizedVal;
             const deductionToUse = Math.max(totalFederalItemizedDeductions, FEDERAL_STANDARD_DEDUCTION_MFJ);
 
             const federalTaxableIncome = Math.max(0, agi - deductionToUse);
-            const ordinaryIncome = federalTaxableIncome - longTermGains;
+            const ordinaryIncome = Math.max(0, federalTaxableIncome - longTermGains);
             const ordinaryTax = calculateTax(ordinaryIncome, FEDERAL_BRACKETS_MFJ);
+
             let capitalGainsTax = 0;
             let remainingLTCG = longTermGains;
             const zeroRateMax = LTCG_BRACKETS_MFJ[0].max;
@@ -1268,14 +1332,15 @@ export default function TaxCalculator() {
             const taxableAtFifteen = Math.min(remainingLTCG, Math.max(0, fifteenRateMax - Math.max(zeroRateMax, ordinaryIncome)));
             capitalGainsTax += taxableAtFifteen * 0.15;
             remainingLTCG -= taxableAtFifteen;
-            if (remainingLTCG > 0) { capitalGainsTax += remainingLTCG * 0.20; }
+            if (remainingLTCG > 0) {
+                capitalGainsTax += remainingLTCG * 0.20;
+            }
 
             const netInvestmentIncome = shortTermGains + longTermGains;
             const niitBase = Math.max(0, Math.min(netInvestmentIncome, agi - NIIT_THRESHOLD_MFJ));
             const niit = niitBase * NIIT_RATE;
 
             const totalFederalTax = ordinaryTax + capitalGainsTax + niit;
-
             const totalTaxBurden = totalFederalTax + ficaTax + stateTax + sdiTax + localTax;
             const effectiveTaxRate = totalIncome > 0 ? (totalTaxBurden / totalIncome) * 100 : 0;
 
@@ -1284,7 +1349,6 @@ export default function TaxCalculator() {
             const monthlyHousingCost = calculateMonthlyHousingCost(mortgageAmountVal, mortgageRateVal, propertyTaxVal, homeInsuranceVal);
             const monthlyNetCash = monthlyTakeHome - monthlyHousingCost;
 
-            // NEW: Calculate total expenses and final net savings
             const totalMonthlyExpenses = Object.values(currentCashFlowInputs).reduce((sum, val) => sum + (Number(val) || 0), 0);
             const monthlyNetSavings = monthlyNetCash - totalMonthlyExpenses;
 
@@ -1294,14 +1358,17 @@ export default function TaxCalculator() {
             const rentStateTaxableIncome = Math.max(0, rentStateAgi - rentStateStandardDed);
             const rentStateTax = calculateTax(rentStateTaxableIncome, STATE_TAX_DATA[state] || []);
             const rentSdiTax = state === 'California' ? grossIncome * CA_SDI_RATE : 0;
-            const rentLocalTax = localTaxRateVal > 0 ? agi * localTaxRateVal : 0;
+            const rentLocalTax = localTaxRateVal > 0 ? grossIncome * localTaxRateVal : 0;
 
-            let rentTotalSaltPaid = rentStateTax + rentSdiTax + rentLocalTax;
-            const rentCappedSalt = Math.min(rentTotalSaltPaid, SALT_CAP);
-            const rentDeductionToUse = Math.max(FEDERAL_STANDARD_DEDUCTION_MFJ, 0);
+            const rentTotalSaltPaid = rentStateTax + rentSdiTax + rentLocalTax;
+            const rentCappedSalt = Math.min(rentTotalSaltPaid, effectiveSaltCap);
+            const rentItemized = rentCappedSalt + otherItemizedVal;
+            const rentDeductionToUse = Math.max(FEDERAL_STANDARD_DEDUCTION_MFJ, rentItemized);
+
             const rentFederalTaxableIncome = Math.max(0, agi - rentDeductionToUse);
-            const rentOrdinaryIncome = rentFederalTaxableIncome - longTermGains;
+            const rentOrdinaryIncome = Math.max(0, rentFederalTaxableIncome - longTermGains);
             const rentOrdinaryTax = calculateTax(rentOrdinaryIncome, FEDERAL_BRACKETS_MFJ);
+
             let rentCapitalGainsTax = 0;
             let rentRemainingLTCG = longTermGains;
             const rentTaxableAtZero = Math.min(rentRemainingLTCG, Math.max(0, zeroRateMax - rentOrdinaryIncome));
@@ -1309,10 +1376,11 @@ export default function TaxCalculator() {
             const rentTaxableAtFifteen = Math.min(rentRemainingLTCG, Math.max(0, fifteenRateMax - Math.max(zeroRateMax, rentOrdinaryIncome)));
             rentCapitalGainsTax += rentTaxableAtFifteen * 0.15;
             rentRemainingLTCG -= rentTaxableAtFifteen;
-            if (rentRemainingLTCG > 0) { rentCapitalGainsTax += rentRemainingLTCG * 0.20; }
+            if (rentRemainingLTCG > 0) {
+                rentCapitalGainsTax += rentRemainingLTCG * 0.20;
+            }
 
-            const rentNetInvestmentIncome = shortTermGains + longTermGains;
-            const rentNiitBase = Math.max(0, Math.min(rentNetInvestmentIncome, agi - NIIT_THRESHOLD_MFJ));
+            const rentNiitBase = Math.max(0, Math.min(netInvestmentIncome, agi - NIIT_THRESHOLD_MFJ));
             const rentNiit = rentNiitBase * NIIT_RATE;
 
             const rentTotalFederalTax = rentOrdinaryTax + rentCapitalGainsTax + rentNiit;
@@ -1321,13 +1389,13 @@ export default function TaxCalculator() {
             const rentMonthlyTakeHome = rentAnnualTakeHome / 12;
             const rentMonthlyHousingCost = monthlyRentVal;
             const rentMonthlyNetCash = rentMonthlyTakeHome - rentMonthlyHousingCost;
+            const rentMonthlyNetSavings = rentMonthlyNetCash - totalMonthlyExpenses;
 
             newResults[state] = {
-                // Buy scenario:
                 totalTaxBurden, effectiveTaxRate, annualTakeHome, monthlyTakeHome,
                 totalFederalTax, ficaTax, stateTax, sdiTax, localTax, niit, agi,
                 deductionToUse, federalTaxableIncome, stateTaxableIncome, totalSaltPaid, monthlyHousingCost, monthlyNetCash,
-                totalMonthlyExpenses, monthlyNetSavings, // NEW
+                totalMonthlyExpenses, monthlyNetSavings, effectiveSaltCap,
                 itemized: {
                     mortgageInterest: federalAnnualMortgageInterest,
                     salt: cappedSalt,
@@ -1336,13 +1404,13 @@ export default function TaxCalculator() {
                     propertyTax: propertyTaxVal,
                 },
                 stateStandardDed,
-                // Rent scenario:
                 rent: {
                     totalTaxBurden: rentTotalTaxBurden,
                     annualTakeHome: rentAnnualTakeHome,
                     monthlyTakeHome: rentMonthlyTakeHome,
                     monthlyHousingCost: rentMonthlyHousingCost,
                     monthlyNetCash: rentMonthlyNetCash,
+                    monthlyNetSavings: rentMonthlyNetSavings,
                     deductionToUse: rentDeductionToUse,
                     federalTaxableIncome: rentFederalTaxableIncome,
                     stateTaxableIncome: rentStateTaxableIncome,
@@ -1356,9 +1424,8 @@ export default function TaxCalculator() {
             };
         });
         return newResults;
-    }, [income, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized, selectedStates, stateInputs, cashFlowInputs]);
+    }, [income, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized, dualEarnerFica, selectedStates, stateInputs, cashFlowInputs]);
 
-    // PATCH: Add per-year interest and take-home impact data for state cards, including state tax impact, and collapsible UI
     const perStateInterestSchedules = useMemo(() => {
         const schedules = {};
         selectedStates.forEach(state => {
@@ -1379,29 +1446,22 @@ export default function TaxCalculator() {
             const shortTermGains = Number(stGains) || 0;
             const longTermGains = Number(ltGains) || 0;
             const totalIncome = Number(income) + shortTermGains + longTermGains;
-            const origFedDeduction = resultsByState[state]?.deductionToUse || 0;
-            const fedTaxableIncome = resultsByState[state]?.federalTaxableIncome || 0;
             const origMonthlyTakeHome = resultsByState[state]?.monthlyTakeHome || 0;
-            const niit = resultsByState[state]?.niit || 0;
-            const totalFederalTax = resultsByState[state]?.totalFederalTax || 0;
             const stateStandardDed = resultsByState[state]?.stateStandardDed || 0;
             const stateTaxBrackets = STATE_TAX_DATA[state] || [];
-            // Deduction limit
+
             const federalDeductibleMortgagePrincipal = Math.min(mortgageAmountVal, FEDERAL_MORTGAGE_DEBT_LIMIT);
             const schedule = getInterestSchedule({ amount: federalDeductibleMortgagePrincipal, annualRate: mortgageRateVal, years: 10 });
-            // For years 2-10 only
+
             const yearRows = [];
             for (let y = 2; y <= 10; ++y) {
-                // New deduction: interest from this year + cappedSalt + otherItemized
                 const thisYearInterest = schedule[y - 1]?.interest || 0;
                 const newDeduction = thisYearInterest + cappedSalt + otherItemizedVal;
                 const deductionUsed = Math.max(newDeduction, FEDERAL_STANDARD_DEDUCTION_MFJ);
-                // Get the new monthly take-home with this deduction and compute $ impact
+
                 const newMonthlyTakeHome = calcMonthlyTakeHomeDelta({
-                    origDeduction: origFedDeduction,
                     newDeduction: deductionUsed,
                     agi,
-                    federalTaxableIncome: fedTaxableIncome,
                     totalIncome,
                     shortTermGains,
                     longTermGains,
@@ -1412,24 +1472,19 @@ export default function TaxCalculator() {
                     stateTax,
                     sdiTax,
                     localTax,
-                    niit,
-                    totalFederalTax,
                 });
-                // State impact: check if itemization drops below state standard deduction for that year
-                // For state, use newDeduction capped at state standard deduction
+
                 const stateDedUsed = Math.max(thisYearInterest + propertyTaxVal + otherItemizedVal, stateStandardDed);
-                const origStateDed = Math.max(schedule[0]?.interest + propertyTaxVal + otherItemizedVal, stateStandardDed);
+                const origStateDed = Math.max((schedule[0]?.interest || 0) + propertyTaxVal + otherItemizedVal, stateStandardDed);
                 const stateTaxDelta = calcStateMonthlyTakeHomeDelta({
                     origDeduction: origStateDed,
                     newDeduction: stateDedUsed,
                     agi,
-                    state,
-                    stateStandardDed,
                     stateTaxBrackets,
                     localTax,
                     sdiTax,
                 });
-                // The net dollar impact is both federal and state
+
                 const dollarImpact = newMonthlyTakeHome - origMonthlyTakeHome + stateTaxDelta;
                 yearRows.push({
                     year: y,
@@ -1446,13 +1501,12 @@ export default function TaxCalculator() {
         setExpandedRows(prev => ({ ...prev, [key]: !prev[key] }));
     };
 
-    // For your original summary/metric table
     const metrics = [
         { key: 'annualTakeHome', label: 'Annual Take-Home' },
         { key: 'monthlyTakeHome', label: 'Avg. Monthly Take-Home' },
         { key: 'monthlyHousingCost', label: 'Est. Monthly Housing (PITI)' },
         { key: 'monthlyNetCash', label: 'Monthly Net After Housing' },
-        { key: 'monthlyNetSavings', label: 'Final Monthly Net Savings' }, // NEW
+        { key: 'monthlyNetSavings', label: 'Final Monthly Net Savings' },
         { key: 'totalTaxBurden', label: 'Total Tax Burden', expandable: true },
         { key: 'agi', label: 'Adjusted Gross Income' },
         { key: 'federalTaxableIncome', label: 'Federal Taxable Income' },
@@ -1461,11 +1515,14 @@ export default function TaxCalculator() {
         { key: 'totalSaltPaid', label: 'Total SALT Paid (Uncapped)' },
     ];
 
+    const preTaxAnnualSavings = (Number(k401) || 0) + (Number(hsa) || 0);
+
     return (
         <div className="bg-gray-50 min-h-screen font-sans p-2 sm:p-6 lg:p-8">
             <div className="max-w-screen-2xl mx-auto">
                 <header className="mb-8 text-center">
-                    <h1 className="text-3xl sm:text-4xl font-bold text-gray-800">2026 Tax & Retirement Comparator</h1>
+                    <h1 className="text-3xl sm:text-4xl font-bold text-gray-800">2027 Tax & Financial Independence Comparator</h1>
+                    <p className="text-sm text-gray-500 mt-1">Married Filing Jointly • IRS Rev. Proc. 2026-35 &amp; 2027 State Tax Brackets</p>
                 </header>
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
                     {/* Left Input Pane */}
@@ -1495,12 +1552,21 @@ export default function TaxCalculator() {
                                 </div>
                             </div>
                             <h2 className="text-2xl font-semibold text-gray-800 border-b pb-3 pt-4">Your Financial Inputs</h2>
-                            <InputField label="Combined Annual Income" value={income} onChange={setIncome} placeholder="e.g., 250000" />
+                            <InputField label="Combined Annual W-2 Income" value={income} onChange={setIncome} placeholder="e.g., 250000" />
+                            <label className="flex items-center space-x-2 px-2 py-1 rounded-md hover:bg-gray-100 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={dualEarnerFica}
+                                    onChange={() => setDualEarnerFica(prev => !prev)}
+                                    className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                />
+                                <span className="text-xs font-medium text-gray-700">Dual-Earner W-2 (2× $192.3k SS Cap)</span>
+                            </label>
                             <InputField label="Short-Term Capital Gains" value={stGains} onChange={setStGains} placeholder="e.g., 5000" />
                             <InputField label="Long-Term Capital Gains" value={ltGains} onChange={setLtGains} placeholder="e.g., 10000" />
-                            <h3 className="text-xl font-semibold text-gray-700 pt-4 border-t mt-4">Pre-Tax Deductions</h3>
-                            <InputField label="401(k) Contributions" value={k401} onChange={setK401} placeholder="e.g., 46000" />
-                            <InputField label="HSA Contributions" value={hsa} onChange={setHsa} placeholder="e.g., 8300" />
+                            <h3 className="text-xl font-semibold text-gray-700 pt-4 border-t mt-4">Pre-Tax &amp; Itemized</h3>
+                            <InputField label="401(k) Contributions (2027 Max: $51k)" value={k401} onChange={setK401} placeholder="e.g., 51000" />
+                            <InputField label="HSA Contributions (2027 Family: $9k)" value={hsa} onChange={setHsa} placeholder="e.g., 9000" />
                             <InputField label="Annual Medical Premiums" value={medicalPremiums} onChange={setMedicalPremiums} placeholder="e.g., 6000" />
                             <InputField label="Other Itemized (Charity, etc.)" value={otherItemized} onChange={setOtherItemized} placeholder="e.g., 5000" />
                             <div className="w-full pt-4 border-t mt-4">
@@ -1517,20 +1583,20 @@ export default function TaxCalculator() {
                             </div>
                         </div>
                     </div>
+
                     {/* Main Section */}
                     <div className="lg:col-span-8 xl:col-span-9 space-y-8">
                         <div className="border-b border-gray-200">
                             <nav className="-mb-px flex space-x-2 sm:space-x-6">
                                 <TabButton label="State Comparison" isActive={activeView === 'comparison'} onClick={() => setActiveView('comparison')} />
                                 <TabButton label="Cash Flow" isActive={activeView === 'cashflow'} onClick={() => setActiveView('cashflow')} />
-                                <TabButton label="Retirement Analysis" isActive={activeView === 'retirement'} onClick={() => setActiveView('retirement')} />
+                                <TabButton label="Retirement & FI" isActive={activeView === 'retirement'} onClick={() => setActiveView('retirement')} />
                                 <TabButton label="Break-Even Analysis" isActive={activeView === 'breakeven'} onClick={() => setActiveView('breakeven')} />
                             </nav>
                         </div>
 
                         {activeView === 'comparison' && (
                             <>
-                                {/* --- Original Main Comparison Table --- */}
                                 <div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200">
                                     <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">State Comparison Summary (Buy Scenario)</h2>
                                     <div className="overflow-x-auto">
@@ -1555,11 +1621,7 @@ export default function TaxCalculator() {
                                                             </td>
                                                             {selectedStates.map(state => (
                                                                 <td key={state} className="px-4 py-4 whitespace-nowrap text-sm text-gray-700 text-right font-mono">
-                                                                    {metric.key === 'delta'
-                                                                        ? formatCurrency((resultsByState[state]?.monthlyNetCash ?? 0) - (resultsByState[state]?.rent?.monthlyNetCash ?? 0))
-                                                                        : metric.key.startsWith('rent.')
-                                                                            ? formatCurrency(metric.key.split('.').reduce((a, b) => a?.[b], resultsByState[state]))
-                                                                            : formatCurrency(resultsByState[state]?.[metric.key])}
+                                                                    {formatCurrency(resultsByState[state]?.[metric.key])}
                                                                 </td>
                                                             ))}
                                                         </tr>
@@ -1568,20 +1630,20 @@ export default function TaxCalculator() {
                                                                 {metric.key === 'totalTaxBurden' && (
                                                                     <>
                                                                         <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">Federal Tax</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.totalFederalTax - resultsByState[s]?.niit)}</td>)}</tr>
-                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">NIIT</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.niit)}</td>)}</tr>
-                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">FICA</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.ficaTax)}</td>)}</tr>
-                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">State Tax</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.stateTax)}</td>)}</tr>
-                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">Local Tax</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.localTax)}</td>)}</tr>
-                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">CA SDI Tax</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.sdiTax)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">NIIT (3.8%)</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.niit)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">FICA (SS + Medicare)</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.ficaTax)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">State Income Tax</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.stateTax)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">Local Income Tax</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.localTax)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600">CA SDI Tax (1.4%)</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.sdiTax)}</td>)}</tr>
                                                                     </>
                                                                 )}
                                                                 {metric.key === 'deductionToUse' && (
                                                                     <>
-                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600 font-semibold">Itemized Total</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm font-semibold">{formatCurrency(resultsByState[s]?.itemized.mortgageInterest + resultsByState[s]?.itemized.salt + resultsByState[s]?.itemized.other)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600 font-semibold">Fed Standard ($33,200) vs. Itemized</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm font-semibold">{formatCurrency(resultsByState[s]?.itemized.mortgageInterest + resultsByState[s]?.itemized.salt + resultsByState[s]?.itemized.other)}</td>)}</tr>
                                                                         <tr className="bg-gray-100"><td className="pl-16 pr-4 py-2 text-sm text-gray-500">Mortgage Interest</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.itemized.mortgageInterest)}</td>)}</tr>
                                                                         <tr className="bg-gray-100"><td className="pl-16 pr-4 py-2 text-sm text-gray-500">
                                                                             <button onClick={() => toggleRow('saltDetail')} className="mr-2 text-indigo-600 text-xs">{expandedRows['saltDetail'] ? '[-]' : '[+]'}</button>
-                                                                            SALT (Capped)
+                                                                            SALT (Capped at {formatCurrency(resultsByState[selectedStates[0]]?.effectiveSaltCap || SALT_CAP_BASE)})
                                                                         </td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.itemized.salt)}</td>)}</tr>
                                                                         {expandedRows['saltDetail'] && (
                                                                             <>
@@ -1591,8 +1653,8 @@ export default function TaxCalculator() {
                                                                                 <tr className="bg-gray-200"><td className="pl-20 pr-4 py-1 text-xs text-gray-500">CA SDI Tax</td>{selectedStates.map(s => <td key={s} className="px-4 py-1 text-right font-mono text-xs">{formatCurrency(resultsByState[s]?.sdiTax)}</td>)}</tr>
                                                                             </>
                                                                         )}
-                                                                        <tr className="bg-gray-100"><td className="pl-16 pr-4 py-2 text-sm text-gray-500">Other</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.itemized.other)}</td>)}</tr>
-                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600 font-semibold">State Standard</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm font-semibold">{formatCurrency(resultsByState[s]?.stateStandardDed)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-16 pr-4 py-2 text-sm text-gray-500">Other Itemized</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm">{formatCurrency(resultsByState[s]?.itemized.other)}</td>)}</tr>
+                                                                        <tr className="bg-gray-100"><td className="pl-12 pr-4 py-2 text-sm text-gray-600 font-semibold">State Standard Deduction</td>{selectedStates.map(s => <td key={s} className="px-4 py-2 text-right font-mono text-sm font-semibold">{formatCurrency(resultsByState[s]?.stateStandardDed)}</td>)}</tr>
                                                                     </>
                                                                 )}
                                                             </>
@@ -1607,7 +1669,7 @@ export default function TaxCalculator() {
 
                                 {/* --- State-specific Details Panel --- */}
                                 <div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200">
-                                    <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">State-Specific Housing & Local Inputs</h2>
+                                    <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">State-Specific Housing &amp; Local Inputs</h2>
                                     <div className="flex overflow-x-auto space-x-4 pb-4 -mx-4 sm:-mx-6 px-4 sm:px-6">
                                         {selectedStates.map(state => {
                                             const isExpanded = expandedSchedules[state] || false;
@@ -1663,7 +1725,6 @@ export default function TaxCalculator() {
                                                             ))}
                                                         </p>
                                                     </div>
-                                                    {/* --- Interest Schedule Table: Years 2-10 --- */}
                                                     <div className="mt-4 border-t pt-4">
                                                         <button
                                                             className="flex items-center text-xs font-semibold text-indigo-700 mb-2 hover:underline"
@@ -1685,14 +1746,12 @@ export default function TaxCalculator() {
                                                                     </thead>
                                                                     <tbody>
                                                                         {displaySchedule.slice(1, 10).map((row, idx) => {
-                                                                            // Match up with perStateInterestSchedules[state][idx] (years 2-10 are indices 0-8)
                                                                             const impact = perStateInterestSchedules[state]?.[idx]?.impact;
                                                                             return (
                                                                                 <tr key={row.year}>
                                                                                     <td className="px-2 py-1">{row.year}</td>
                                                                                     <td className="px-2 py-1 text-right">{formatCurrency(row.interest)}</td>
-                                                                                    <td className={`px-2 py-1 text-right ${impact < 0 ? 'text-red-700' : impact > 0 ? 'text-green-700' : ''
-                                                                                        }`}>
+                                                                                    <td className={`px-2 py-1 text-right ${impact < 0 ? 'text-red-700' : impact > 0 ? 'text-green-700' : ''}`}>
                                                                                         {impact === 0 || impact == null ? '-' : formatCurrency(impact)}
                                                                                     </td>
                                                                                 </tr>
@@ -1711,8 +1770,7 @@ export default function TaxCalculator() {
                                         })}
                                     </div>
                                 </div>
-                )}
-                                {/* --- AnalysisCharts and Rent vs Buy Table unchanged... */}
+
                                 {selectedStates.length > 0 && <AnalysisCharts resultsByState={resultsByState} selectedStates={selectedStates} />}
                                 {selectedStates.length > 0 && showRentScenario && (
                                     <div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200 mt-8">
@@ -1738,7 +1796,6 @@ export default function TaxCalculator() {
                                                             (resultsByState[state]?.monthlyTakeHome ?? 0) -
                                                             (resultsByState[state]?.rent?.monthlyTakeHome ?? 0);
                                                         const netMortgageCost = piti - taxSavings;
-                                            
                                                         const rent = resultsByState[state]?.rent?.monthlyHousingCost ?? Number(stateInputs[state]?.monthlyRent ?? 0);
                                                         const cashDelta = netMortgageCost - rent;
                                                         return (
@@ -1780,6 +1837,7 @@ export default function TaxCalculator() {
                                 selectedStates={selectedStates}
                                 retirementInputs={retirementInputs}
                                 handleRetirementInputChange={handleRetirementInputChange}
+                                preTaxAnnualSavings={preTaxAnnualSavings}
                             />
                         )}
 
