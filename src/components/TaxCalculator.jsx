@@ -104,6 +104,32 @@ const SUB_MARKET_PRESETS = {
     }
 };
 
+const DEFAULT_STATE_INPUTS = {
+    'California': { mortgageAmount: 1080000, downPayment: 270000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 3295, maintenanceMonthly: 1125 },
+    'Texas': { mortgageAmount: 480000, downPayment: 120000, mortgageRate: 5.75, propertyTax: 13200, homeInsurance: 3400, monthlyRent: 2800, maintenanceMonthly: 500 },
+    'Colorado': { mortgageAmount: 600000, downPayment: 150000, mortgageRate: 5.75, propertyTax: 6000, homeInsurance: 1800, monthlyRent: 2400, maintenanceMonthly: 625 },
+    'Ohio': { mortgageAmount: 320000, downPayment: 80000, mortgageRate: 5.75, propertyTax: 6000, localTaxRate: 2.5, homeInsurance: 1200, monthlyRent: 1900, maintenanceMonthly: 350 },
+    'North Carolina': { mortgageAmount: 460000, downPayment: 115000, mortgageRate: 5.75, propertyTax: 4600, homeInsurance: 2600, monthlyRent: 2600, maintenanceMonthly: 480 },
+};
+
+const DEFAULT_RETIREMENT_INPUTS = {
+    portfolioGrowthRate: 7,
+    currentAge: 38,
+    retirementAge: 50,
+    currentAssets: 100000,
+    baseAnnualSavings: 25000,
+    fiNumber: 2000000,
+    swr: 4,
+};
+
+const DEFAULT_BREAKEVEN_INPUTS = {
+    annualAppreciationRate: 3,
+    closingCostsBuying: 2,
+    closingCostsSelling: 6,
+    analysisYears: 30,
+    maintenanceRate: 1
+};
+
 // Helper: Calculate dynamic 2027 SALT cap with high-income phase-down
 const getEffectiveSaltCap = (agi) => {
     if (agi <= SALT_PHASEOUT_START_MFJ) return SALT_CAP_BASE;
@@ -495,11 +521,24 @@ const AnalysisCharts = ({ resultsByState, selectedStates }) => {
 };
 
 // --- Cash Flow Analysis Component ---
-const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, handleCashFlowInputChange }) => {
+const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, handleCashFlowInputChange, selectedScenario, onUpdateScenario }) => {
     const expenseCategories = ['Utilities', 'Car P&I', 'Food', 'Childcare', 'Entertainment', 'Travel', 'Other'];
     return (
         <div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200">
-            <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 border-b pb-3 mb-6">Cash Flow Analysis</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3 mb-6">
+                <div>
+                    <h2 className="text-xl sm:text-2xl font-semibold text-gray-800">Cash Flow Analysis</h2>
+                    <p className="text-xs text-gray-500 mt-0.5">All budget entries auto-save locally and are included when saving or updating named scenarios.</p>
+                </div>
+                {selectedScenario && (
+                    <button
+                        onClick={onUpdateScenario}
+                        className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-md hover:bg-indigo-700 transition"
+                    >
+                        Save Cash Flow to "{selectedScenario}"
+                    </button>
+                )}
+            </div>
             <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-gray-200">
                     <thead className="bg-gray-50">
@@ -526,7 +565,7 @@ const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, hand
                                             <span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-500 text-sm">$</span>
                                             <input
                                                 type="number"
-                                                value={cashFlowInputs[state]?.[cat] || ''}
+                                                value={cashFlowInputs[state]?.[cat] ?? ''}
                                                 onChange={e => handleCashFlowInputChange(state, cat, e.target.value)}
                                                 className="w-full text-right pr-2 pl-5 py-1 text-sm bg-white border border-gray-300 rounded-md shadow-sm"
                                                 placeholder="0"
@@ -894,7 +933,6 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
         closingCostsBuying,
         closingCostsSelling,
         analysisYears,
-        propertyTaxRate,
         maintenanceRate
     } = breakEvenInputs;
 
@@ -903,7 +941,6 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
         setClosingCostsBuying,
         setClosingCostsSelling,
         setAnalysisYears,
-        setPropertyTaxRate,
         setMaintenanceRate
     } = handleBreakEvenInputChange;
 
@@ -924,14 +961,11 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
         const downPayment = explicitDownPayment !== null ? explicitDownPayment : mortgageAmount * 0.25; // Default 20% down (25% of loan)
         const purchasePrice = mortgageAmount + downPayment;
         const propertyTax = Number(currentStateInputs.propertyTax) || 0;
-        const impliedTaxRate = purchasePrice > 0 ? (propertyTax / purchasePrice) * 100 : 1;
-        const effectiveTaxRate = (propertyTaxRate !== '' && propertyTaxRate !== null && propertyTaxRate !== undefined)
-            ? Number(propertyTaxRate)
-            : impliedTaxRate;
+        const effectiveTaxRate = purchasePrice > 0 ? (propertyTax / purchasePrice) * 100 : 0;
         const ltv = purchasePrice > 0 ? (mortgageAmount / purchasePrice) * 100 : 80;
 
-        return { mortgageAmount, downPayment, purchasePrice, impliedTaxRate, effectiveTaxRate, ltv };
-    }, [activeState, stateInputs, propertyTaxRate]);
+        return { mortgageAmount, downPayment, purchasePrice, propertyTax, effectiveTaxRate, ltv };
+    }, [activeState, stateInputs]);
 
     const breakEvenAnalysis = useMemo(() => {
         if (!activeState || !resultsByState[activeState]) return null;
@@ -1033,11 +1067,11 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                             <InputField label="Seller's Closing Costs (%)" value={closingCostsSelling} onChange={setClosingCostsSelling} isRate={true} />
                             <InputField label="Analysis Period (years)" value={analysisYears} onChange={setAnalysisYears} />
                             <InputField
-                                label={`Property Tax Rate % (Blank = Auto ${derivedPricing.impliedTaxRate.toFixed(2)}%)`}
-                                value={propertyTaxRate}
-                                onChange={setPropertyTaxRate}
-                                placeholder={derivedPricing.impliedTaxRate.toFixed(2)}
+                                label={`${activeState} Property Tax Rate (Synced from Card)`}
+                                value={derivedPricing.effectiveTaxRate.toFixed(2)}
+                                onChange={() => {}}
                                 isRate={true}
+                                disabled={true}
                             />
                         </div>
                     </div>
@@ -1054,8 +1088,8 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
                                 <span className="text-sm font-semibold">{formatCurrency(derivedPricing.downPayment)}</span>
                             </div>
                             <div className="flex justify-between items-center border-b pb-2">
-                                <span className="text-sm font-medium text-gray-600">Effective Property Tax Rate:</span>
-                                <span className="text-sm font-semibold">{derivedPricing.effectiveTaxRate.toFixed(2)}%</span>
+                                <span className="text-sm font-medium text-gray-600">Annual Property Tax ({derivedPricing.effectiveTaxRate.toFixed(2)}%):</span>
+                                <span className="text-sm font-semibold">{formatCurrency(derivedPricing.propertyTax)}/yr</span>
                             </div>
                             <div className="flex justify-between items-center border-b pb-2">
                                 <span className="text-sm font-medium text-gray-600">Monthly Rent Equivalent:</span>
@@ -1163,63 +1197,50 @@ const BreakEvenAnalysis = ({ resultsByState, selectedStates, stateInputs, breakE
 };
 
 export default function TaxCalculator() {
+    const LOCAL_STORAGE_KEY = "taxScenariosV2";
+    const AUTOSAVE_STORAGE_KEY = "taxScenariosV2_autosave";
+
+    const getInitialAutosave = () => {
+        try {
+            return JSON.parse(localStorage.getItem(AUTOSAVE_STORAGE_KEY) || 'null');
+        } catch {
+            return null;
+        }
+    };
+
+    const initialSaved = useMemo(() => getInitialAutosave(), []);
+
     const [activeView, setActiveView] = useState('comparison');
-    const [showRentScenario, setShowRentScenario] = useState(true);
-    const [dualEarnerFica, setDualEarnerFica] = useState(true);
+    const [showRentScenario, setShowRentScenario] = useState(initialSaved?.showRentScenario ?? true);
+    const [dualEarnerFica, setDualEarnerFica] = useState(initialSaved?.dualEarnerFica ?? true);
 
     // Core Income & Deductions
-    const [income, setIncome] = useState(250000);
-    const [incomeStressHaircut, setIncomeStressHaircut] = useState(0); // % haircut for AI / career disruption stress test
-    const [stGains, setStGains] = useState(5000);
-    const [ltGains, setLtGains] = useState(10000);
-    const [hsa, setHsa] = useState(9000);
-    const [k401, setK401] = useState(51000);
-    const [medicalPremiums, setMedicalPremiums] = useState(6000);
-    const [otherItemized, setOtherItemized] = useState(5000);
+    const [income, setIncome] = useState(initialSaved?.income ?? 250000);
+    const [incomeStressHaircut, setIncomeStressHaircut] = useState(initialSaved?.incomeStressHaircut ?? 0);
+    const [stGains, setStGains] = useState(initialSaved?.stGains ?? 5000);
+    const [ltGains, setLtGains] = useState(initialSaved?.ltGains ?? 10000);
+    const [hsa, setHsa] = useState(initialSaved?.hsa ?? 9000);
+    const [k401, setK401] = useState(initialSaved?.k401 ?? 51000);
+    const [medicalPremiums, setMedicalPremiums] = useState(initialSaved?.medicalPremiums ?? 6000);
+    const [otherItemized, setOtherItemized] = useState(initialSaved?.otherItemized ?? 5000);
 
     // 5/5 ARM Rate Reset Stress Test
-    const [armResetYear, setArmResetYear] = useState(6);
-    const [armResetDelta, setArmResetDelta] = useState(0); // e.g. +1.5% in Year 6
+    const [armResetYear, setArmResetYear] = useState(initialSaved?.armResetYear ?? 6);
+    const [armResetDelta, setArmResetDelta] = useState(initialSaved?.armResetDelta ?? 0);
 
-    const [selectedStates, setSelectedStates] = useState(['California', 'North Carolina', 'Texas']);
-    const [stateInputs, setStateInputs] = useState({
-        'California': { mortgageAmount: 1080000, downPayment: 270000, mortgageRate: 5.75, propertyTax: 16875, homeInsurance: 3600, monthlyRent: 3295, maintenanceMonthly: 1125 },
-        'Texas': { mortgageAmount: 480000, downPayment: 120000, mortgageRate: 5.75, propertyTax: 13200, homeInsurance: 3400, monthlyRent: 2800, maintenanceMonthly: 500 },
-        'Colorado': { mortgageAmount: 600000, downPayment: 150000, mortgageRate: 5.75, propertyTax: 6000, homeInsurance: 1800, monthlyRent: 2400, maintenanceMonthly: 625 },
-        'Ohio': { mortgageAmount: 320000, downPayment: 80000, mortgageRate: 5.75, propertyTax: 6000, localTaxRate: 2.5, homeInsurance: 1200, monthlyRent: 1900, maintenanceMonthly: 350 },
-        'North Carolina': { mortgageAmount: 460000, downPayment: 115000, mortgageRate: 5.75, propertyTax: 4600, homeInsurance: 2600, monthlyRent: 2600, maintenanceMonthly: 480 },
-    });
-
-    const [cashFlowInputs, setCashFlowInputs] = useState({});
-
-    const [retirementInputs, setRetirementInputs] = useState({
-        portfolioGrowthRate: 7,
-        currentAge: 38,
-        retirementAge: 50,
-        currentAssets: 100000,
-        baseAnnualSavings: 25000,
-        fiNumber: 2000000,
-        swr: 4,
-    });
-
-    const [breakEvenInputs, setBreakEvenInputs] = useState({
-        annualAppreciationRate: 3,
-        closingCostsBuying: 2,
-        closingCostsSelling: 6,
-        analysisYears: 30,
-        propertyTaxRate: '', // Blank = auto-calculate from state's Annual Property Tax / Purchase Price
-        maintenanceRate: 1
-    });
+    const [selectedStates, setSelectedStates] = useState(initialSaved?.selectedStates ?? ['California', 'North Carolina', 'Texas']);
+    const [stateInputs, setStateInputs] = useState(initialSaved?.stateInputs ?? DEFAULT_STATE_INPUTS);
+    const [cashFlowInputs, setCashFlowInputs] = useState(initialSaved?.cashFlowInputs ?? {});
+    const [retirementInputs, setRetirementInputs] = useState({ ...DEFAULT_RETIREMENT_INPUTS, ...(initialSaved?.retirementInputs || {}) });
+    const [breakEvenInputs, setBreakEvenInputs] = useState({ ...DEFAULT_BREAKEVEN_INPUTS, ...(initialSaved?.breakEvenInputs || {}) });
 
     const [scenarioName, setScenarioName] = useState("");
-    const [selectedScenario, setSelectedScenario] = useState("");
+    const [selectedScenario, setSelectedScenario] = useState(initialSaved?.selectedScenario ?? "");
     const [savedScenarios, setSavedScenarios] = useState({});
     const [expandedRows, setExpandedRows] = useState({});
     const [expandedSchedules, setExpandedSchedules] = useState({});
     const [selectedPreset, setSelectedPreset] = useState("");
     const fileInputRef = useRef(null);
-
-    const LOCAL_STORAGE_KEY = "taxScenariosV2";
 
     const getStoredScenarios = () => {
         try {
@@ -1236,19 +1257,58 @@ export default function TaxCalculator() {
         setSavedScenarios(getStoredScenarios());
     }, []);
 
+    // Auto-persist active workspace state (including cashFlowInputs) so switching tabs or reloading never loses edits
+    useEffect(() => {
+        try {
+            const snapshot = {
+                selectedScenario, showRentScenario, dualEarnerFica,
+                income, incomeStressHaircut, armResetYear, armResetDelta,
+                stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
+                selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
+            };
+            localStorage.setItem(AUTOSAVE_STORAGE_KEY, JSON.stringify(snapshot));
+        } catch {
+            // Ignore storage quota errors
+        }
+    }, [selectedScenario, showRentScenario, dualEarnerFica, income, incomeStressHaircut, armResetYear, armResetDelta,
+        stGains, ltGains, hsa, k401, medicalPremiums, otherItemized, selectedStates, stateInputs, cashFlowInputs,
+        retirementInputs, breakEvenInputs]);
+
+    const buildCurrentScenarioPayload = useCallback(() => ({
+        income,
+        incomeStressHaircut,
+        armResetYear,
+        armResetDelta,
+        stGains,
+        ltGains,
+        hsa,
+        k401,
+        medicalPremiums,
+        otherItemized,
+        dualEarnerFica,
+        showRentScenario,
+        selectedStates: [...selectedStates],
+        stateInputs: JSON.parse(JSON.stringify(stateInputs)),
+        cashFlowInputs: JSON.parse(JSON.stringify(cashFlowInputs)),
+        retirementInputs: { ...retirementInputs },
+        breakEvenInputs: { ...breakEvenInputs },
+    }), [income, incomeStressHaircut, armResetYear, armResetDelta, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
+        dualEarnerFica, showRentScenario, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
+
     const handleSaveScenario = useCallback(() => {
-        if (!scenarioName) { alert("Please enter a scenario name."); return; }
-        const scenarioData = {
-            income, incomeStressHaircut, armResetYear, armResetDelta, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-            dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
-        };
-        const updatedScenarios = { ...getStoredScenarios(), [scenarioName]: scenarioData };
+        const trimmedName = scenarioName.trim();
+        if (!trimmedName) {
+            alert("Please enter a scenario name before clicking Save Scenario (or click Update Selected Scenario to overwrite the loaded scenario).");
+            return;
+        }
+        const scenarioData = buildCurrentScenarioPayload();
+        const updatedScenarios = { ...getStoredScenarios(), [trimmedName]: scenarioData };
         saveScenarios(updatedScenarios);
         setSavedScenarios(updatedScenarios);
-        alert(`Scenario "${scenarioName}" saved!`);
+        setSelectedScenario(trimmedName);
         setScenarioName("");
-    }, [scenarioName, income, incomeStressHaircut, armResetYear, armResetDelta, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-        dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
+        alert(`Scenario "${trimmedName}" saved (including Cash Flow inputs)!`);
+    }, [scenarioName, buildCurrentScenarioPayload]);
 
     const handleLoadScenario = useCallback((name) => {
         const scenario = savedScenarios[name];
@@ -1264,9 +1324,10 @@ export default function TaxCalculator() {
             setMedicalPremiums(scenario.medicalPremiums ?? 6000);
             setOtherItemized(scenario.otherItemized ?? 5000);
             setDualEarnerFica(scenario.dualEarnerFica ?? true);
+            setShowRentScenario(scenario.showRentScenario ?? true);
             setSelectedStates(scenario.selectedStates ?? ['California', 'North Carolina', 'Texas']);
-            setStateInputs(scenario.stateInputs ?? {});
-            setCashFlowInputs(scenario.cashFlowInputs ?? {});
+            setStateInputs(scenario.stateInputs ? JSON.parse(JSON.stringify(scenario.stateInputs)) : DEFAULT_STATE_INPUTS);
+            setCashFlowInputs(scenario.cashFlowInputs ? JSON.parse(JSON.stringify(scenario.cashFlowInputs)) : {});
             setRetirementInputs(prev => ({ ...prev, ...(scenario.retirementInputs || {}) }));
             setBreakEvenInputs(prev => ({ ...prev, ...(scenario.breakEvenInputs || {}) }));
             setSelectedScenario(name);
@@ -1288,24 +1349,17 @@ export default function TaxCalculator() {
             alert("Please select a scenario to update.");
             return;
         }
-        const scenarioData = {
-            income, incomeStressHaircut, armResetYear, armResetDelta, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-            dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
-        };
+        const scenarioData = buildCurrentScenarioPayload();
         const updatedScenarios = { ...getStoredScenarios(), [selectedScenario]: scenarioData };
         saveScenarios(updatedScenarios);
         setSavedScenarios(updatedScenarios);
-        alert(`Scenario "${selectedScenario}" updated!`);
-    }, [selectedScenario, income, incomeStressHaircut, armResetYear, armResetDelta, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-        dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
+        alert(`Scenario "${selectedScenario}" updated (including Cash Flow inputs)!`);
+    }, [selectedScenario, buildCurrentScenarioPayload]);
 
     const handleExportJson = useCallback(() => {
         const exportPayload = {
             exportedAt: new Date().toISOString(),
-            currentState: {
-                income, incomeStressHaircut, armResetYear, armResetDelta, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-                dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs
-            },
+            currentState: buildCurrentScenarioPayload(),
             savedScenarios: getStoredScenarios()
         };
         const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
@@ -1315,8 +1369,7 @@ export default function TaxCalculator() {
         a.download = `tax-fi-scenarios-2027-${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
         URL.revokeObjectURL(url);
-    }, [income, incomeStressHaircut, armResetYear, armResetDelta, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized,
-        dualEarnerFica, selectedStates, stateInputs, cashFlowInputs, retirementInputs, breakEvenInputs]);
+    }, [buildCurrentScenarioPayload]);
 
     const handleImportJson = useCallback((event) => {
         const file = event.target.files?.[0];
@@ -1343,6 +1396,7 @@ export default function TaxCalculator() {
                     setMedicalPremiums(cs.medicalPremiums ?? 6000);
                     setOtherItemized(cs.otherItemized ?? 5000);
                     setDualEarnerFica(cs.dualEarnerFica ?? true);
+                    setShowRentScenario(cs.showRentScenario ?? true);
                     if (Array.isArray(cs.selectedStates)) setSelectedStates(cs.selectedStates);
                     if (cs.stateInputs) setStateInputs(cs.stateInputs);
                     if (cs.cashFlowInputs) setCashFlowInputs(cs.cashFlowInputs);
@@ -1392,7 +1446,6 @@ export default function TaxCalculator() {
         setClosingCostsBuying: (val) => setBreakEvenInputs(p => ({ ...p, closingCostsBuying: val })),
         setClosingCostsSelling: (val) => setBreakEvenInputs(p => ({ ...p, closingCostsSelling: val })),
         setAnalysisYears: (val) => setBreakEvenInputs(p => ({ ...p, analysisYears: val })),
-        setPropertyTaxRate: (val) => setBreakEvenInputs(p => ({ ...p, propertyTaxRate: val })),
         setMaintenanceRate: (val) => setBreakEvenInputs(p => ({ ...p, maintenanceRate: val })),
     }), []);
 
@@ -1594,7 +1647,7 @@ export default function TaxCalculator() {
         return newResults;
     }, [effectiveGrossIncome, stGains, ltGains, hsa, k401, medicalPremiums, otherItemized, dualEarnerFica, selectedStates, stateInputs, cashFlowInputs]);
 
-    // Fixed: Align 10-year deduction phaseout schedule with CA $1M debt cap, CA HSA add-back, and 5/5 ARM reset
+    // 10-year deduction phaseout schedule aligned with CA $1M debt cap, CA HSA add-back, and 5/5 ARM reset
     const perStateInterestSchedules = useMemo(() => {
         const schedules = {};
         selectedStates.forEach(state => {
@@ -1730,13 +1783,13 @@ export default function TaxCalculator() {
                                 <h3 className="text-xl font-semibold text-indigo-800 mb-3">Scenario Management</h3>
                                 <div className="space-y-3">
                                     <InputField label="New Scenario Name" type="text" value={scenarioName} onChange={setScenarioName} placeholder="e.g., SD Coastal Rent vs Buy" />
-                                    <button onClick={handleSaveScenario} className="w-full bg-indigo-600 text-white font-bold py-2 px-4 rounded-md hover:bg-indigo-700 transition">Save Scenario</button>
+                                    <button onClick={handleSaveScenario} className="w-full bg-indigo-600 text-white font-bold py-2 px-4 rounded-md hover:bg-indigo-700 transition">Save New Scenario</button>
                                     <button
                                         onClick={handleUpdateScenario}
                                         disabled={!selectedScenario}
                                         className="w-full bg-yellow-500 text-white font-bold py-2 px-4 rounded-md hover:bg-yellow-600 disabled:bg-yellow-200 transition"
                                     >
-                                        Update Selected Scenario
+                                        {selectedScenario ? `Update "${selectedScenario}"` : 'Update Selected Scenario'}
                                     </button>
                                     <div className="flex items-center space-x-2">
                                         <select value={selectedScenario} onChange={(e) => handleLoadScenario(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md bg-white text-sm">
@@ -2096,6 +2149,8 @@ export default function TaxCalculator() {
                                 resultsByState={resultsByState}
                                 cashFlowInputs={cashFlowInputs}
                                 handleCashFlowInputChange={handleCashFlowInputChange}
+                                selectedScenario={selectedScenario}
+                                onUpdateScenario={handleUpdateScenario}
                             />
                         )}
 
