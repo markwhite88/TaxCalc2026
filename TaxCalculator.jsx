@@ -120,6 +120,7 @@ const DEFAULT_RETIREMENT_INPUTS = {
     baseAnnualSavings: 25000,
     fiNumber: 2000000,
     swr: 4,
+    useExactCashFlowSavings: true,
 };
 
 const DEFAULT_BREAKEVEN_INPUTS = {
@@ -633,8 +634,39 @@ const AnalysisCharts = ({ resultsByState, selectedStates, globalMode }) => {
 };
 
 // --- Cash Flow Analysis Component ---
+const CAR_SUB_CATEGORIES = [
+    { key: 'Car Payment (P&I)', label: 'Car Payment (P&I)' },
+    { key: 'Auto Insurance', label: 'Auto Insurance' },
+    { key: 'Gas / Charging', label: 'Gas / Charging' },
+    { key: 'Registration & Taxes', label: 'Registration & Taxes' },
+    { key: 'Car Maintenance & Repairs', label: 'Car Maintenance & Repairs' },
+];
+
+const GENERAL_EXPENSE_CATEGORIES = [
+    'Utilities',
+    'Food',
+    'Subscriptions & Credit Card Fees',
+    'Shopping',
+    'Childcare',
+    'Entertainment',
+    'Travel',
+    'Other'
+];
+
+const getStateCarTotal = (stateCashFlow = {}) => {
+    const subSum = CAR_SUB_CATEGORIES.reduce((sum, sub) => sum + (Number(stateCashFlow[sub.key]) || 0), 0);
+    // Backward compatibility if legacy 'Car P&I' exists without sub-items populated
+    const legacyCar = (subSum === 0 && stateCashFlow['Car P&I']) ? (Number(stateCashFlow['Car P&I']) || 0) : 0;
+    return subSum + legacyCar;
+};
+
+const getStateTotalLivingExpenses = (stateCashFlow = {}) => {
+    const generalSum = GENERAL_EXPENSE_CATEGORIES.reduce((sum, cat) => sum + (Number(stateCashFlow[cat]) || 0), 0);
+    return generalSum + getStateCarTotal(stateCashFlow);
+};
+
 const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, handleCashFlowInputChange, selectedScenario, onUpdateScenario, globalMode }) => {
-    const expenseCategories = ['Utilities', 'Car P&I', 'Food', 'Childcare', 'Entertainment', 'Travel', 'Other'];
+    const [carExpanded, setCarExpanded] = useState(true);
     const isRentActive = globalMode === 'rent';
 
     return (
@@ -684,7 +716,49 @@ const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, hand
                                 {selectedStates.map(state => <td key={state} className="px-4 py-2 text-right font-mono text-sm text-amber-900">-{formatCurrency(resultsByState[state]?.monthlyMaintenance || 0)}</td>)}
                             </tr>
                         )}
-                        {expenseCategories.map(cat => (
+
+                        {/* Collapsible Car Expense Group */}
+                        <tr className="bg-slate-50">
+                            <td className="px-4 py-2.5 text-sm font-semibold text-gray-800">
+                                <button
+                                    type="button"
+                                    onClick={() => setCarExpanded(prev => !prev)}
+                                    className="mr-2 text-indigo-600 font-mono text-xs"
+                                >
+                                    {carExpanded ? '[-]' : '[+]'}
+                                </button>
+                                Car (Total)
+                            </td>
+                            {selectedStates.map(state => (
+                                <td key={state} className="px-4 py-2.5 text-right font-mono text-sm font-semibold text-gray-800">
+                                    {formatCurrency(getStateCarTotal(cashFlowInputs[state]))}
+                                </td>
+                            ))}
+                        </tr>
+                        {carExpanded && CAR_SUB_CATEGORIES.map(sub => (
+                            <tr key={sub.key} className="bg-slate-50/40">
+                                <td className="pl-10 pr-4 py-2 text-xs text-gray-600">{sub.label}</td>
+                                {selectedStates.map(state => {
+                                    const val = cashFlowInputs[state]?.[sub.key] ?? (sub.key === 'Car Payment (P&I)' ? (cashFlowInputs[state]?.['Car P&I'] ?? '') : '');
+                                    return (
+                                        <td key={state} className="px-4 py-1.5">
+                                            <div className="relative">
+                                                <span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-400 text-xs">$</span>
+                                                <input
+                                                    type="number"
+                                                    value={val}
+                                                    onChange={e => handleCashFlowInputChange(state, sub.key, e.target.value)}
+                                                    className="w-full text-right pr-2 pl-5 py-1 text-xs bg-white border border-gray-300 rounded-md shadow-sm"
+                                                    placeholder="0"
+                                                />
+                                            </div>
+                                        </td>
+                                    );
+                                })}
+                            </tr>
+                        ))}
+
+                        {GENERAL_EXPENSE_CATEGORIES.map(cat => (
                             <tr key={cat}>
                                 <td className="px-4 py-3 text-sm">{cat}</td>
                                 {selectedStates.map(state => (
@@ -704,7 +778,7 @@ const CashFlowAnalysis = ({ selectedStates, resultsByState, cashFlowInputs, hand
                             </tr>
                         ))}
                         <tr className="bg-gray-100">
-                            <td className="px-4 py-3 font-semibold text-sm">Total Monthly Living Expenses (Excl. Maint.)</td>
+                            <td className="px-4 py-3 font-semibold text-sm">Total Monthly Living Expenses (Excl. Home Maint.)</td>
                             {selectedStates.map(state => <td key={state} className="px-4 py-3 text-right font-mono font-semibold text-sm text-red-600">{formatCurrency(resultsByState[state]?.totalMonthlyExpenses)}</td>)}
                         </tr>
                         <tr className={isRentActive ? 'bg-blue-50' : 'bg-green-100'}>
@@ -746,13 +820,12 @@ const RetirementAnalysis = ({
     globalMode,
     onSetGlobalMode
 }) => {
-    const { portfolioGrowthRate, currentAge, retirementAge, currentAssets, baseAnnualSavings, fiNumber, swr } = retirementInputs;
-    const { setPortfolioGrowthRate, setCurrentAge, setRetirementAge, setCurrentAssets, setBaseAnnualSavings, setFiNumber, setSwr } = handleRetirementInputChange;
+    const { portfolioGrowthRate, currentAge, retirementAge, currentAssets, baseAnnualSavings, fiNumber, swr, useExactCashFlowSavings = true } = retirementInputs;
+    const { setPortfolioGrowthRate, setCurrentAge, setRetirementAge, setCurrentAssets, setBaseAnnualSavings, setFiNumber, setSwr, setUseExactCashFlowSavings } = handleRetirementInputChange;
 
     const [baseState, setBaseState] = useState(selectedStates[0] || '');
     const [deductDownPaymentInBuy, setDeductDownPaymentInBuy] = useState(true);
     const [includePreTaxInFI, setIncludePreTaxInFI] = useState(true);
-    const [useExactCashFlowSavings, setUseExactCashFlowSavings] = useState(false);
 
     const housingScenarioMode = globalMode;
 
@@ -1719,7 +1792,13 @@ export default function TaxCalculator() {
     }, []);
 
     const handleCashFlowInputChange = useCallback((state, field, value) => {
-        setCashFlowInputs(prev => ({ ...prev, [state]: { ...(prev[state] || {}), [field]: value } }));
+        setCashFlowInputs(prev => {
+            const stateObj = { ...(prev[state] || {}), [field]: value };
+            if (field === 'Car Payment (P&I)' && stateObj['Car P&I'] !== undefined) {
+                delete stateObj['Car P&I'];
+            }
+            return { ...prev, [state]: stateObj };
+        });
     }, []);
 
     const handleRetirementInputChange = useMemo(() => ({
@@ -1730,6 +1809,7 @@ export default function TaxCalculator() {
         setBaseAnnualSavings: (val) => setRetirementInputs(p => ({ ...p, baseAnnualSavings: val })),
         setFiNumber: (val) => setRetirementInputs(p => ({ ...p, fiNumber: val })),
         setSwr: (val) => setRetirementInputs(p => ({ ...p, swr: val })),
+        setUseExactCashFlowSavings: (val) => setRetirementInputs(p => ({ ...p, useExactCashFlowSavings: val })),
     }), []);
 
     const handleBreakEvenInputChange = useMemo(() => ({
@@ -1873,7 +1953,7 @@ export default function TaxCalculator() {
             const monthlyHousingCost = calculateMonthlyHousingCost(mortgageAmountVal, mortgageRateVal, propertyTaxVal, homeInsuranceVal);
             const monthlyNetCash = monthlyTakeHome - monthlyHousingCost;
 
-            const totalMonthlyExpenses = Object.values(currentCashFlowInputs).reduce((sum, val) => sum + (Number(val) || 0), 0);
+            const totalMonthlyExpenses = getStateTotalLivingExpenses(currentCashFlowInputs);
             const monthlyNetSavings = monthlyNetCash - monthlyMaintenanceVal - totalMonthlyExpenses;
 
             // --- RENT SCENARIO ---
